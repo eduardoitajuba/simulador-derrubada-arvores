@@ -1,0 +1,135 @@
+  :root{
+    --bg:#0e1116; --panel:rgba(18,22,30,.88); --line:#2a3242; --txt:#e6ebf2;
+    --muted:#93a0b4; --accent:#ffb238; --red:#ff4d4d; --green:#46d39a; --cyan:#38c6ff;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);
+    font-family:"Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow:hidden}
+  #app{position:fixed;inset:0}
+  canvas{display:block}
+
+  /* ---------- Painéis de UI ---------- */
+  .panel{position:absolute;background:var(--panel);border:1px solid var(--line);
+    border-radius:10px;padding:12px 14px;backdrop-filter:blur(6px);
+    box-shadow:0 6px 24px rgba(0,0,0,.35);z-index:10}
+  #title{top:12px;left:12px;max-width:390px}
+  #title h1{font-size:15px;margin:0 0 4px;letter-spacing:.2px}
+  #title p{margin:0;font-size:12px;color:var(--muted);line-height:1.45}
+  #stageBox{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+  #stageName{font-weight:700;color:var(--accent);font-size:13px}
+  #stageDesc{font-size:12px;color:var(--txt);margin-top:4px;line-height:1.45}
+
+  #readout{top:12px;right:12px;width:270px;font-size:12px}
+  #readout h2,#theory h2{font-size:12px;margin:0 0 8px;color:var(--muted);
+    text-transform:uppercase;letter-spacing:1px}
+  #readout table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+  #readout td{padding:3px 0;border-bottom:1px dashed #263044}
+  #readout td:last-child{text-align:right;font-family:Consolas,Menlo,monospace}
+  .ok{color:var(--green)} .bad{color:#ff8a7a}
+
+  #theory{right:12px;top:var(--thTop,270px);width:270px;font-size:11.5px;line-height:1.5;color:#cfd7e3}
+  #theory code{font-family:Consolas,Menlo,monospace;color:var(--accent);font-size:11px}
+
+  #controls{left:50%;bottom:12px;transform:translateX(-50%);width:min(980px,calc(100% - 24px));
+    display:flex;flex-direction:column;gap:10px}
+  .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .row .lbl{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:1px;min-width:62px}
+  button{background:#1d2431;color:var(--txt);border:1px solid #33405a;border-radius:7px;
+    padding:6px 11px;font-size:12px;cursor:pointer;transition:.15s}
+  button:hover{background:#26324a;border-color:#4b5f86}
+  button.active{background:var(--accent);color:#1a1300;border-color:var(--accent);font-weight:700}
+  a.btnLink{background:#1d2431;color:#c8ffe6;border:1px solid #46d39a;border-radius:7px;padding:6px 11px;font-size:12px;text-decoration:none}
+  a.btnLink:hover{background:#26324a}
+  button.primary{background:#2c6df2;border-color:#2c6df2;font-weight:700;min-width:96px}
+  input[type=range]{flex:1;accent-color:var(--accent);min-width:180px}
+  label.sl input[type=range]{flex:0 0 120px;min-width:0}
+  label.sl b{font-family:Consolas,Menlo,monospace;color:var(--accent);min-width:46px}
+  .pill{font-family:Consolas,Menlo,monospace;font-size:12px;padding:4px 9px;border-radius:999px;border:1px solid #33405a;white-space:nowrap}
+  .pill.ok{color:#c8ffe6;border-color:#2f7a5a} .pill.bad{color:#ffd2cc;border-color:#9a3b30}
+  #angleVal{font-family:Consolas,Menlo,monospace;min-width:64px;text-align:right;color:var(--accent);font-weight:700}
+  label.tg{font-size:12px;display:flex;align-items:center;gap:5px;cursor:pointer;color:#cfd7e3}
+  .sep{width:1px;height:22px;background:var(--line);margin:0 4px}
+
+  /* ---------- Rótulos 3D (CSS2DRenderer) ---------- */
+  .lbl3d{pointer-events:none;font-size:12px;font-weight:600;padding:3px 8px;border-radius:5px;
+    background:rgba(10,14,20,.82);border:1px solid #3a4660;color:#fff;white-space:nowrap;
+    transform:translateY(-14px)}
+  .lbl3d.red{border-color:var(--red);color:#ffd2d2}
+  .lbl3d.amber{border-color:var(--accent);color:#ffe2b0}
+  .lbl3d.green{border-color:var(--green);color:#c8ffe6}
+  .lbl3d.cyan{border-color:var(--cyan);color:#cdefff}
+  .lbl3d.big{font-size:13px;padding:4px 10px}
+  .tick{pointer-events:none;font-size:10px;color:#8796ad;font-family:Consolas,Menlo,monospace}
+  .dim{pointer-events:none;font-size:11px;font-family:Consolas,Menlo,monospace;color:#ffe2b0;
+    background:rgba(10,14,20,.7);padding:1px 5px;border-radius:3px}
+
+  /* ---------- Modo foco: painéis ocultos durante a reprodução ---------- */
+  #hud{display:contents}
+  .panel{transition:opacity .35s ease, transform .35s ease}
+  body.ui-hidden .panel{opacity:0;pointer-events:none}
+  body.ui-hidden #controls{transform:translate(-50%, 30px)}
+  /* Mini-barra flutuante: só aparece com os painéis ocultos */
+  #fab{position:absolute;right:calc(12px + env(safe-area-inset-right));bottom:calc(12px + env(safe-area-inset-bottom));
+    z-index:20;display:flex;gap:8px;opacity:0;pointer-events:none;transition:opacity .35s}
+  body.ui-hidden #fab{opacity:1;pointer-events:auto}
+  #fab button{width:48px;height:48px;border-radius:50%;font-size:18px;padding:0;
+    background:rgba(18,22,30,.85);border:1px solid #3a4660;box-shadow:0 4px 16px rgba(0,0,0,.4)}
+  #fab button.primary{background:#2c6df2;border-color:#2c6df2}
+  /* Chip com a etapa atual + ângulo (visível no modo foco) */
+  #chip{position:absolute;left:calc(12px + env(safe-area-inset-left));top:calc(12px + env(safe-area-inset-top));
+    z-index:20;background:rgba(18,22,30,.8);border:1px solid var(--line);border-radius:999px;
+    padding:6px 12px;font-size:12px;font-weight:700;color:var(--accent);opacity:0;pointer-events:none;transition:opacity .35s}
+  #chip span{color:#cfd7e3;font-weight:600;margin-left:6px;font-family:Consolas,Menlo,monospace}
+  body.ui-hidden #chip{opacity:1}
+  .iconBtn{min-width:38px}
+
+  @media (max-width:900px){ #theory{display:none} #title{max-width:300px} }
+  body.show-theory #theory{display:block}
+  @media (min-width:901px){ #btnTheory{display:none} }
+
+  /* ---------- Celular / telas estreitas ---------- */
+  @media (max-width:700px), (max-height:500px){
+    html,body{height:100dvh}
+    #hud{display:flex;flex-direction:column;gap:6px;position:absolute;z-index:10;
+      top:calc(8px + env(safe-area-inset-top));left:calc(8px + env(safe-area-inset-left));
+      right:calc(8px + env(safe-area-inset-right));pointer-events:none}
+    #hud .panel{position:static;max-width:none;width:auto;pointer-events:auto;padding:8px 10px;border-radius:9px}
+    body.ui-hidden #hud .panel{pointer-events:none}
+    #title h1{font-size:13px;margin:0}
+    #title p{display:none}
+    #stageBox{margin-top:6px;padding-top:6px}
+    #stageName{font-size:12px}
+    #stageDesc{font-size:11px;line-height:1.35}
+    #readout h2{display:none}
+    #readout{font-size:11px}
+    #readout tr:not(.core){display:none}
+    #readout td{padding:2px 0}
+    #theory{font-size:11px;max-height:32vh;overflow:auto}
+    #controls{width:calc(100% - 16px - env(safe-area-inset-left) - env(safe-area-inset-right));
+      bottom:calc(8px + env(safe-area-inset-bottom));padding:8px;gap:8px}
+    .row{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding-bottom:2px}
+    .row::-webkit-scrollbar{display:none}
+    .row .lbl,.sep,.hideMobile{display:none}
+    button{padding:9px 12px;font-size:13px;white-space:nowrap;flex:0 0 auto;min-height:40px}
+    a.btnLink{padding:9px 12px;font-size:13px;white-space:nowrap;flex:0 0 auto;min-height:40px;display:flex;align-items:center}
+    button.primary{min-width:84px}
+    label.tg{font-size:13px;white-space:nowrap;flex:0 0 auto;padding:6px 4px}
+    label.tg input{width:18px;height:18px}
+    input[type=range]{min-width:0;height:32px}
+    .lbl3d{font-size:10px;padding:2px 6px;transform:translateY(-10px)}
+    .lbl3d.big{font-size:11px;padding:3px 7px}
+    .dim{font-size:9.5px}
+    .tick{display:none}
+  }
+  /* Botões redondos da mini-barra (sobrepõe o estilo de botão do celular) */
+  #fab button{min-width:0;min-height:0;width:52px;height:52px;padding:0;flex:0 0 52px}
+  /* Celular deitado: painéis mais enxutos para sobrar área de visualização */
+  @media (max-height:500px){
+    #stageDesc,#readout{display:none}
+    #hud{right:auto;max-width:46vw}
+    #controls{padding:6px 8px;gap:5px}
+    button{min-height:32px;padding:5px 10px;font-size:12px}
+    label.tg{font-size:12px;padding:3px 2px}
+    input[type=range]{height:24px}
+    #fab button{width:44px;height:44px;flex-basis:44px}
+  }
