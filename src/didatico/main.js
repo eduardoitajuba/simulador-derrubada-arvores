@@ -1,17 +1,16 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { DEG, H, R_TIE, ANCHOR, L_ROPE, A2 } from '../core/constants.js';
+import { fmt, clamp01, smooth, sstep } from '../core/math.js';
+import { pullCalc, ropeLength, stopAngle, pullPreview as corePullPreview } from '../core/pull.js';
 
 /* =========================================================================
    1. PARÂMETROS GEOMÉTRICOS (fonte única da verdade)
    ========================================================================= */
-const H        = 12;                       // altura total da árvore [m]
-const R_TIE    = (2 / 3) * H;              // raio da amarração a partir da dobradiça = 8 m
-const ANCHOR   = new THREE.Vector3(8, 0, 0); // P_solo
-const L_ROPE   = Math.hypot(ANCHOR.x, R_TIE); // comprimento fixo da corda ≈ 11,314 m
+// H, R_TIE, ANCHOR, L_ROPE, A2 e DEG vêm de src/core/constants.js
 const R_BASE   = 0.38;                     // raio do tronco na base [m]
 const R_TOP    = 0.12;                     // raio do tronco no topo [m]
-const DEG      = Math.PI / 180;
 
 /* Linha do tempo da animação automática [s] */
 const T = {
@@ -71,9 +70,7 @@ scene.add(sun);
 /* =========================================================================
    3. FUNÇÕES AUXILIARES
    ========================================================================= */
-const fmt = (v, d = 2) => v.toFixed(d).replace('.', ',');
-const clamp01 = v => Math.min(1, Math.max(0, v));
-const smooth  = v => { v = clamp01(v); return v * v * (3 - 2 * v); };
+// fmt, clamp01 e smooth vêm de src/core/math.js
 
 /** Cria um rótulo CSS2D. */
 function makeLabel(text, cls = '', parent = scene, pos = new THREE.Vector3()) {
@@ -424,16 +421,10 @@ vecLabels.push(lblT, lblV, lblG);
 /* =========================================================================
    10b. CORDA DE TRAÇÃO COM PUXADA LATERAL (alavanca de arranque)
    -------------------------------------------------------------------------
-   Corda 2: de P_tronco (8 m) até a estaca A2 = (0, 0, 16), na direção da queda.
-   Uma pessoa puxa o meio dela para −X com força F, a 90° da corda.
-   Equilíbrio do ponto puxado M (dois ramos com a mesma tração T):
-        F = 2·T·sen α     =>     T = F / (2·sen α)
-   α = 6°  ->  T ≈ 4,8·F.  A componente útil de T ao longo da corda puxa P para
-   +Z; o torque na dobradiça é τ = T·cos α·(A2z·Py)/D. Como o comprimento da
-   corda fica fixo (Lr = D0/cos α0), ao inclinar a árvore D diminui, α cresce
-   e T cai: a corda só dá o arranque; depois a gravidade assume.
+   Física em src/core/pull.js: T = F / (2·sen α), com a corda de comprimento
+   fixo desde o início da puxada (α cresce conforme a árvore avança).
+   Aqui: cena, pessoa, vetores e a ligação com os controles.
    ========================================================================= */
-const A2 = new THREE.Vector3(0, 0, 16);
 const PERSON_DX = 10;
 const HAND_Y = 1.15;
 // Inclinação inicial para trás (−Z), contra as duas cordas — controle θ₀.
@@ -445,7 +436,6 @@ const tauBack = () => K_I * Math.sin(LEAN);
 // Para −X a corda guia fica esticada e segura: P_tronco anda no plano x = −8·sen φ₀ (queda paralela a +Z).
 // Para +X (rumo à estaca) a corda só puxa, não empurra: fica frouxa e φ cresce — a queda desvia.
 let SIDE0 = 0;
-const sstep = (a, b, x) => smooth((x - a) / (b - a));
 const sideDir = () => SIDE0 > 0.01 * DEG ? '−X' : SIDE0 < -0.01 * DEG ? '+X' : '';
 const phiAt = theta => SIDE0 < 0 ? SIDE0 * (1 + 2.2 * sstep(0, 55 * DEG, theta)) : SIDE0;
 const guideLen = () => new THREE.Vector3(0, R_TIE, 0).applyEuler(new THREE.Euler(-LEAN, 0, SIDE0)).distanceTo(ANCHOR);
@@ -529,44 +519,16 @@ const leanArrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, -1), new THREE.V
 scene.add(leanArrow);
 const lblLean = makeLabel('', 'lbl3d red', scene, new THREE.Vector3(0.5, 0.5, -4.4));
 
-const pullDist = th => Math.hypot(R_TIE * Math.cos(th), A2.z - R_TIE * Math.sin(th));   // D = |P_tronco − A2|
-function pullForces(theta, alphaDeg, F, theta0 = -LEAN) {
-  const Py = R_TIE * Math.cos(theta), D = pullDist(theta);
-  // Corda inextensível: o comprimento Lr fica fixo desde o início da puxada (α do controle em θ₀).
-  // A árvore avança -> D diminui -> cos α = D / Lr cai -> α aumenta e T = F / (2·sen α) diminui.
-  const Lr = pullDist(theta0) / Math.cos(alphaDeg * DEG);
-  const alpha = D < Lr ? Math.acos(D / Lr) : 0;
-  const a = Math.max(alpha, 0.5 * DEG);
-  const T2 = F / (2 * Math.sin(a));
-  return { D, Lr, alpha, T: T2, gain: 1 / (2 * Math.sin(a)), tau: T2 * Math.cos(a) * A2.z * Py / D };
-}
-/** Menor sobra de torque (tração − peso) de θ₀ até a vertical: como α cresce no caminho, não basta vencer no início. */
-function pullMargin(theta0) {
-  let m = Infinity;
-  for (let i = 0; i <= 24; i++) {
-    const th = theta0 * (1 - i / 24);
-    m = Math.min(m, pullForces(th, pullAlphaDeg, pullF, theta0).tau - K_I * Math.sin(-th));
-  }
-  return m;
-}
+/** Tração no ângulo θ com a corda fixada em θ₀ (por padrão, a inclinação inicial). */
+const pullForces = (theta, alphaDeg, F, theta0 = -LEAN) => pullCalc(theta, ropeLength(theta0, alphaDeg), F);
 /** Ângulo em que a árvore para (torque da tração = torque do peso para trás); null se ela passa da vertical e tomba. */
 let STOP = null;
 function computeStop() {
   if (LEAN <= 0) return null;
   if (!pullOn()) return -LEAN;                        // sem tração, nada a tira da inclinação para trás
-  const th0 = -LEAN;
-  for (let i = 0; i <= 400; i++) {
-    const th = th0 * (1 - i / 400);
-    if (pullForces(th, pullAlphaDeg, pullF, th0).tau <= K_I * Math.sin(-th)) return th;
-  }
-  return null;
+  return stopAngle({ theta0: -LEAN, alphaDeg: pullAlphaDeg, F: pullF, K: K_I });
 }
-function pullPreview() {
-  const f = pullForces(-LEAN, pullAlphaDeg, pullF);
-  let maxLean = 0;
-  while (maxLean < 30 && pullMargin(-(maxLean + 0.1) * DEG) > 0) maxLean += 0.1;
-  return { ...f, ok: pullMargin(-LEAN) > 0, tauBack: tauBack(), maxLean, alphaV: pullForces(0, pullAlphaDeg, pullF).alpha };
-}
+const pullPreview = () => corePullPreview({ theta0: -LEAN, alphaDeg: pullAlphaDeg, F: pullF, K: K_I });
 function updatePullUI() {
   document.getElementById('vF').textContent = `${pullF} N`;
   document.getElementById('vA').textContent = `${fmt(pullAlphaDeg, 1)}°`;

@@ -2,16 +2,15 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { Sky } from 'three/addons/objects/Sky.js';
+import { DEG, G, H, R_TIE, ANCHOR, L_ROPE, A2 } from '../core/constants.js';
+import { fmt, clamp01, smooth, sstep, mulberry32 } from '../core/math.js';
+import { pullCalc, ropeLength, pullPreview as corePullPreview } from '../core/pull.js';
 
 /* =========================================================================
    1. CONSTANTES GEOMÉTRICAS E FÍSICAS
    ========================================================================= */
-const H = 12;                                   // altura da árvore [m]
-const R_TIE = (2 / 3) * H;                      // amarração: 8 m acima da dobradiça
-const ANCHOR = new THREE.Vector3(8, 0, 0);      // P_solo (olhal da estaca)
-const L_ROPE = Math.hypot(ANCHOR.x, R_TIE);     // ≈ 11,314 m
+// H, R_TIE, ANCHOR (P_solo), L_ROPE, A2, G e DEG vêm de src/core/constants.js
 const GROUND = -0.30;                           // cota do terreno na área de trabalho
-const DEG = Math.PI / 180;
 
 /* ---- Espécie (seletor na interface, troca SEM recarregar a página) ----
    As duas espécies são montadas ao abrir; o seletor só alterna a visível e
@@ -30,7 +29,6 @@ const SPECIES_DEF = {
     baseCam: { pos: [1.9, 0.5, 2.1], tgt: [0, 0.12, 0] },
     geralCam: { pos: [17, 7, 20], tgt: [2.5, 3, 5] } }
 };
-const G = 9.81;
 const DAMP = 0.05;                              // amortecimento (ar + fibras)
 const BACK_Y = 0.03;                            // corte de abate ligeiramente acima do piso
 let IS_PALM, SP, R_BASE, R_TOP, NOTCH_TOP, NOTCH_OUT, NOTCH_APEX, HINGE_BACK,
@@ -61,14 +59,8 @@ const IS_MOBILE = matchMedia('(pointer:coarse)').matches || Math.min(innerWidth,
 /* =========================================================================
    2. UTILITÁRIOS (RNG com semente, ruído, smoothstep, rótulos)
    ========================================================================= */
-function mulberry32(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
-  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const rand = mulberry32(20261212);
 const rr = (a, b) => a + (b - a) * rand();
-const clamp01 = v => Math.min(1, Math.max(0, v));
-const smooth = v => { v = clamp01(v); return v * v * (3 - 2 * v); };
-const sstep = (a, b, x) => smooth((x - a) / (b - a));
-const fmt = (v, d = 2) => v.toFixed(d).replace('.', ',');
 
 // Ruído de valor 2D + fBm (relevo do terreno)
 const PERM = new Uint8Array(512); { const p = [...Array(256).keys()].sort(() => rand() - 0.5); for (let i = 0; i < 512; i++) PERM[i] = p[i & 255]; }
@@ -968,14 +960,11 @@ function setXray(on) {
    Corda 2: da amarração a 8 m (face +Z) até a estaca A2 = (0, 0, 16), na
    direção da queda e fora do alcance da copa. Uma pessoa amarra a corda 3
    perto do meio da corda 2 e puxa de lado (−X), a 90° dela.
-     Equilíbrio no ponto puxado:   F = 2·T·sen α   →   T = F / (2·sen α)
-   Com α pequeno, T ≫ F. Torque na dobradiça: τ = T·cos α · (A2z · Py) / D.
-   A corda tem comprimento fixo Lr = D0 / cos α0: conforme a árvore inclina,
-   a distância D diminui, α cresce (cos α = D / Lr) e o ganho cai — a corda
-   afrouxa sozinha. A árvore tem inclinação contrária (backlean) de 2°, que
-   sem a tração a manteria em pé.
+   Física em src/core/pull.js: T = F·cos β / (2·sen α), com a corda de
+   comprimento fixo desde o início da puxada (α cresce conforme a árvore
+   avança). A árvore tem inclinação contrária (backlean) de 2°, que sem a
+   tração a manteria em pé.
    ========================================================================= */
-const A2 = V(0, 0, 16);                     // olhal da estaca de tração
 let BACKLEAN = -2 * DEG;                    // inclinação contrária inicial (controle θ₀)
 // Inclinação lateral φ₀ (rotação em Z; φ > 0 = para −X, longe da estaca da corda guia).
 // Para −X a corda guia fica esticada e segura o tronco: P_tronco mantém x constante e a queda
@@ -1092,45 +1081,20 @@ leanArrow.renderOrder = leanArrow.line.renderOrder = leanArrow.cone.renderOrder 
 const lblLean = xLabel('', 'lbl3d red', xray, V(0.4, GY + 0.6, -4.2));
 
 /** Forças da tração para um ângulo θ (atualiza S.T, S.tau, ...) e devolve o torque [N·m]. */
-const pullDist = th => Math.hypot(R_TIE * Math.cos(th), A2.z - R_TIE * Math.sin(th));   // D = |P_tronco − A2|
-/** Tração para a força F no ângulo θ, com a corda de comprimento fixo Lr (sem catraca). */
-function pullCalc(theta, Lr, F) {
-  const Py = R_TIE * Math.cos(theta), D = pullDist(theta);
-  // Corda inextensível: a árvore avança -> D diminui -> cos α = D / Lr cai -> α aumenta e T cai.
-  const alpha = D < Lr ? Math.acos(D / Lr) : 0, a = Math.max(alpha, 0.5 * DEG);
-  const beta = Math.atan2(Py / 2 - HAND_Y, PERSON_DX);          // corda 3 sobe até o ponto puxado
-  const T = F * Math.cos(beta) / (2 * Math.sin(a));
-  return { D, alpha, beta, T, gain: Math.cos(beta) / (2 * Math.sin(a)), tau: T * Math.cos(a) * A2.z * Py / D };
-}
+const HANDS = { y: HAND_Y, dx: PERSON_DX };        // corda 3: das mãos até o ponto puxado
 function pullState(theta, t) {
   // O comprimento da corda de tração é fixado quando a pessoa começa a puxar (α do controle em θ₀).
-  if (!S.lenFixed) { S.L2 = pullDist(theta) / Math.cos(pullAlphaDeg * DEG); S.lenFixed = true; }
+  if (!S.lenFixed) { S.L2 = ropeLength(theta, pullAlphaDeg); S.lenFixed = true; }
   // força: sobe em 1,5 s; a pessoa solta entre 8° e 15° de inclinação
   const k = smooth((t - S.tPull) / 1.5) * (1 - sstep(8 * DEG, 15 * DEG, theta));
-  const c = pullCalc(theta, S.L2, pullF * k);
+  const c = pullCalc(theta, S.L2, pullF * k, HANDS);
   S.k = k; S.D2 = c.D; S.Fapp = pullF * k; S.alpha2 = c.alpha;
   S.T = c.T; S.gain = c.gain; S.tau = c.tau;
   S.T1 = (pullF * k * Math.cos(c.beta) / 2) / (ANCHOR.x / L_ROPE);   // componente lateral levada pela corda guia
   return S.tau;
 }
 /** Previsão (antes do Play) com os valores dos controles, na inclinação inicial. */
-/** Menor sobra de torque (tração − peso) de θ₀ até a vertical: como α cresce no caminho, não basta vencer no início. */
-function pullMargin(theta0) {
-  const Lr = pullDist(theta0) / Math.cos(pullAlphaDeg * DEG);
-  let m = Infinity;
-  for (let i = 0; i <= 24; i++) {
-    const th = theta0 * (1 - i / 24);
-    m = Math.min(m, pullCalc(th, Lr, pullF).tau - K_GRAV * I_HINGE * Math.sin(-th));
-  }
-  return m;
-}
-function pullPreview() {
-  const Lr = pullDist(BACKLEAN) / Math.cos(pullAlphaDeg * DEG);
-  const c = pullCalc(BACKLEAN, Lr, pullF), tauBack = K_GRAV * I_HINGE * Math.sin(-BACKLEAN);
-  let maxLean = 0;                                                    // maior θ₀ que essa tração leva até a vertical
-  while (maxLean < 30 && pullMargin(-(maxLean + 0.1) * DEG) > 0) maxLean += 0.1;
-  return { T: c.T, gain: c.gain, tau: c.tau, tauBack, ok: pullMargin(BACKLEAN) > 0, maxLean, alphaV: pullCalc(0, Lr, pullF).alpha };
-}
+const pullPreview = () => corePullPreview({ theta0: BACKLEAN, alphaDeg: pullAlphaDeg, F: pullF, K: K_GRAV * I_HINGE, hands: HANDS });
 function updatePullUI() {
   document.getElementById('vF').textContent = `${pullF} N`;
   document.getElementById('vA').textContent = `${fmt(pullAlphaDeg, 1)}°`;
