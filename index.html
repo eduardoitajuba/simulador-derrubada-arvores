@@ -734,7 +734,6 @@ const HAND_Y = 1.15;
 let LEAN = 2 * DEG;
 const K_I = 9.81 * (650 * H / 2 + 280 * 9.5);
 const tauBack = () => K_I * Math.sin(LEAN);
-const RETENS_UNTIL = 1 * DEG;               // catraca recolhe a folga até a árvore passar da vertical
 // Inclinação lateral φ₀: orientação da árvore = Rx(θ)·Rz(φ) (φ > 0 = para −X).
 // Para −X a corda guia fica esticada e segura: P_tronco anda no plano x = −8·sen φ₀ (queda paralela a +Z).
 // Para +X (rumo à estaca) a corda só puxa, não empurra: fica frouxa e φ cresce — a queda desvia.
@@ -823,29 +822,55 @@ const leanArrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, -1), new THREE.V
 scene.add(leanArrow);
 const lblLean = makeLabel('', 'lbl3d red', scene, new THREE.Vector3(0.5, 0.5, -4.4));
 
-function pullForces(theta, alphaDeg, F) {
-  const Py = R_TIE * Math.cos(theta), Pz = R_TIE * Math.sin(theta);
-  const D = Math.hypot(Py, A2.z - Pz);
-  // até passar da vertical, a catraca na estaca mantém α no valor do controle; depois L fica fixo
-  const thR = Math.min(theta, RETENS_UNTIL);
-  const D0 = Math.hypot(R_TIE * Math.cos(thR), A2.z - R_TIE * Math.sin(thR)), Lr = D0 / Math.cos(alphaDeg * DEG);
+const pullDist = th => Math.hypot(R_TIE * Math.cos(th), A2.z - R_TIE * Math.sin(th));   // D = |P_tronco − A2|
+function pullForces(theta, alphaDeg, F, theta0 = -LEAN) {
+  const Py = R_TIE * Math.cos(theta), D = pullDist(theta);
+  // Corda inextensível: o comprimento Lr fica fixo desde o início da puxada (α do controle em θ₀).
+  // A árvore avança -> D diminui -> cos α = D / Lr cai -> α aumenta e T = F / (2·sen α) diminui.
+  const Lr = pullDist(theta0) / Math.cos(alphaDeg * DEG);
   const alpha = D < Lr ? Math.acos(D / Lr) : 0;
   const a = Math.max(alpha, 0.5 * DEG);
   const T2 = F / (2 * Math.sin(a));
   return { D, Lr, alpha, T: T2, gain: 1 / (2 * Math.sin(a)), tau: T2 * Math.cos(a) * A2.z * Py / D };
 }
+/** Menor sobra de torque (tração − peso) de θ₀ até a vertical: como α cresce no caminho, não basta vencer no início. */
+function pullMargin(theta0) {
+  let m = Infinity;
+  for (let i = 0; i <= 24; i++) {
+    const th = theta0 * (1 - i / 24);
+    m = Math.min(m, pullForces(th, pullAlphaDeg, pullF, theta0).tau - K_I * Math.sin(-th));
+  }
+  return m;
+}
+/** Ângulo em que a árvore para (torque da tração = torque do peso para trás); null se ela passa da vertical e tomba. */
+let STOP = null;
+function computeStop() {
+  if (LEAN <= 0) return null;
+  if (!pullOn()) return -LEAN;                        // sem tração, nada a tira da inclinação para trás
+  const th0 = -LEAN;
+  for (let i = 0; i <= 400; i++) {
+    const th = th0 * (1 - i / 400);
+    if (pullForces(th, pullAlphaDeg, pullF, th0).tau <= K_I * Math.sin(-th)) return th;
+  }
+  return null;
+}
 function pullPreview() {
   const f = pullForces(-LEAN, pullAlphaDeg, pullF);
-  return { ...f, ok: f.tau > tauBack(), tauBack: tauBack(), maxLean: Math.asin(Math.min(1, f.tau / K_I)) / DEG };
+  let maxLean = 0;
+  while (maxLean < 30 && pullMargin(-(maxLean + 0.1) * DEG) > 0) maxLean += 0.1;
+  return { ...f, ok: pullMargin(-LEAN) > 0, tauBack: tauBack(), maxLean, alphaV: pullForces(0, pullAlphaDeg, pullF).alpha };
 }
 function updatePullUI() {
   document.getElementById('vF').textContent = `${pullF} N`;
   document.getElementById('vA').textContent = `${fmt(pullAlphaDeg, 1)}°`;
   const pv = pullPreview(), pill = document.getElementById('pullPill');
-  pill.textContent = `T ≈ ${fmt(pv.T / 1000)} kN (×${fmt(pv.gain, 1)}) · τ ${fmt(pv.tau / 1000, 1)} ${pv.ok ? '>' : '<'} ${fmt(pv.tauBack / 1000, 1)} kN·m ${pv.ok ? '✓' : '✗ insuficiente (na prática não cairia)'} · θ₀ máx ≈ ${fmt(pv.maxLean, 1)}°`;
+  pill.textContent = `T ≈ ${fmt(pv.T / 1000)} kN (×${fmt(pv.gain, 1)}; α ${fmt(pullAlphaDeg, 1)}° → ${fmt(pv.alphaV / DEG, 1)}° na vertical) · τ ${fmt(pv.tau / 1000, 1)} ${pv.tau > pv.tauBack ? '>' : '<'} ${fmt(pv.tauBack / 1000, 1)} kN·m ${pv.ok ? '✓' : pv.tau > pv.tauBack ? '✗ trava antes da vertical: α cresce e o ganho cai' : '✗ insuficiente (na prática não cairia)'} · θ₀ máx ≈ ${fmt(pv.maxLean, 1)}°`;
   document.getElementById('vLean').textContent = `${fmt(LEAN / DEG, 1)}°`;
   document.getElementById('rLean').textContent = LEAN > 0 ? `${fmt(LEAN / DEG, 1)}° (τ = ${fmt(tauBack() / 1000, 1)} kN·m)` : '0°';
   slider.min = (-LEAN / DEG).toFixed(1);
+  STOP = computeStop();
+  slider.max = STOP === null ? '90' : (STOP / DEG).toFixed(1);
+  lastStage = -1;                                     // atualiza o texto da etapa
   pill.className = 'pill ' + (pv.ok ? 'ok' : 'bad');
   document.getElementById('vSide').textContent = sideDir() ? `${fmt(Math.abs(SIDE0) / DEG, 1)}° ${sideDir()}` : '0°';
   document.getElementById('rSide').textContent = sideDir() ? `${fmt(Math.abs(SIDE0) / DEG, 1)}° para ${sideDir()}` : '0°';
@@ -991,10 +1016,20 @@ const stageOf = t => (t < T.prepEnd ? 0 : t < T.fallStart ? 1 : 2);
 /** Ângulo de queda [rad] em função do tempo — perfil acelerado (aproxima a queda sob gravidade). */
 function fallAngle(t) {
   const u = clamp01((t - T.fallStart) / (T.fallEnd - T.fallStart));
+  // tração insuficiente: a árvore avança devagar até o equilíbrio de torques e para ali
+  if (STOP !== null) return -LEAN + (STOP + LEAN) * smooth(clamp01((t - T.fallStart) / 2.5));
   return -LEAN + (Math.PI / 2 + LEAN) * Math.pow(u, 2.2);      // parte da inclinação inicial −θ₀
 }
 /** Inversa: tempo correspondente a um ângulo (usado pelo slider). */
 function timeForAngle(theta) {
+  if (STOP !== null) {
+    const span = STOP + LEAN;
+    if (span <= 1e-6) return T.fallStart;
+    const v = clamp01((theta + LEAN) / span);
+    let lo = 0, hi = 1;                               // inverte smooth() por bissecção
+    for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; if (smooth(m) < v) lo = m; else hi = m; }
+    return T.fallStart + 2.5 * lo;
+  }
   const u = Math.pow(clamp01((theta + LEAN) / (Math.PI / 2 + LEAN)), 1 / 2.2);
   return T.fallStart + u * (T.fallEnd - T.fallStart);
 }
@@ -1133,7 +1168,10 @@ function applyState(t) {
       + (stage === 2 && SIDE0 > 0 ? 'Com a inclinação para −X, P_tronco anda no plano x = constante: a queda continua paralela a +Z. ' : '')
       + (stage === 2 && SIDE0 < 0 ? 'Inclinação para +X: a corda guia afrouxa e a árvore desvia do alvo (veja a direção da queda). ' : '')
       + STAGES[stage].desc + (pullOn() ? PULL_DESC[stage] : '')
-      + (stage === 2 && LEAN > 0 ? (pullOn() ? ' Até a árvore passar da vertical, a catraca na estaca recolhe a folga e mantém α pequeno.' : ' Atenção: sem a corda de tração, a inclinação para trás venceria — a árvore cairia sobre o galpão.') : '');
+      + (stage === 2 && LEAN > 0 && pullOn() ? ' A corda de tração tem comprimento fixo: conforme a árvore avança, α aumenta e o ganho T/F diminui.' : '')
+      + (stage === 2 && STOP !== null ? (pullOn()
+        ? ` FORÇA INSUFICIENTE: a árvore para em θ = ${fmt(STOP / DEG, 1)}°, onde o torque da tração (que cai com o aumento de α) se iguala ao do peso. Ela não tomba para a frente — se o corte for concluído, cairia para trás, sobre o galpão. Aumente F, diminua α ou use cunhas.`
+        : ' Sem a corda de tração, a inclinação para trás vence: a árvore não tomba para a frente — cairia sobre o galpão.') : '');
     document.querySelectorAll('.stageBtn').forEach(b => b.classList.toggle('active', +b.dataset.stage === stage));
   }
 

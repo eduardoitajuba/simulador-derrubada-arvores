@@ -1216,14 +1216,13 @@ function setXray(on) {
    ========================================================================= */
 const A2 = V(0, 0, 16);                     // olhal da estaca de tração
 let BACKLEAN = -2 * DEG;                    // inclinação contrária inicial (controle θ₀)
-const RETENS_UNTIL = 1 * DEG;
 // Inclinação lateral φ₀ (rotação em Z; φ > 0 = para −X, longe da estaca da corda guia).
 // Para −X a corda guia fica esticada e segura o tronco: P_tronco mantém x constante e a queda
 // continua paralela a +Z. Para +X (rumo à estaca) a corda não empurra: fica frouxa e a
 // inclinação cresce durante a queda — a árvore desvia do alvo.
 let SIDE0 = 0;
 const sideDir = () => SIDE0 > 0.01 * DEG ? '−X' : SIDE0 < -0.01 * DEG ? '+X' : '';
-const RHO = 8 * Math.SQRT1_2;               // braço da corda guia em torno do eixo Z (P a 8 m, corda a 45°)               // catraca mantém α até a árvore passar da vertical
+const RHO = 8 * Math.SQRT1_2;               // braço da corda guia em torno do eixo Z (P a 8 m, corda a 45°)
 const PERSON_DX = 10;                       // distância lateral da pessoa ao ponto puxado
 const HAND_Y = GROUND + 1.15;
 let pullF = 300, pullAlphaDeg = 6;
@@ -1332,36 +1331,44 @@ leanArrow.renderOrder = leanArrow.line.renderOrder = leanArrow.cone.renderOrder 
 const lblLean = xLabel('', 'lbl3d red', xray, V(0.4, GY + 0.6, -4.2));
 
 /** Forças da tração para um ângulo θ (atualiza S.T, S.tau, ...) e devolve o torque [N·m]. */
+const pullDist = th => Math.hypot(R_TIE * Math.cos(th), A2.z - R_TIE * Math.sin(th));   // D = |P_tronco − A2|
+/** Tração para a força F no ângulo θ, com a corda de comprimento fixo Lr (sem catraca). */
+function pullCalc(theta, Lr, F) {
+  const Py = R_TIE * Math.cos(theta), D = pullDist(theta);
+  // Corda inextensível: a árvore avança -> D diminui -> cos α = D / Lr cai -> α aumenta e T cai.
+  const alpha = D < Lr ? Math.acos(D / Lr) : 0, a = Math.max(alpha, 0.5 * DEG);
+  const beta = Math.atan2(Py / 2 - HAND_Y, PERSON_DX);          // corda 3 sobe até o ponto puxado
+  const T = F * Math.cos(beta) / (2 * Math.sin(a));
+  return { D, alpha, beta, T, gain: Math.cos(beta) / (2 * Math.sin(a)), tau: T * Math.cos(a) * A2.z * Py / D };
+}
 function pullState(theta, t) {
-  const Py = R_TIE * Math.cos(theta), Pz = R_TIE * Math.sin(theta);
-  const D = Math.hypot(Py, A2.z - Pz);
-  // Enquanto a árvore está atrás da vertical, um ajudante recolhe a folga na estaca
-  // (catraca/tirfor): α fica no valor do controle. Depois disso o comprimento fica fixo.
-  if (!S.lenFixed) {
-    S.alpha2 = pullAlphaDeg * DEG; S.L2 = D / Math.cos(S.alpha2);
-    S.retens = theta > BACKLEAN + 0.05 * DEG;
-    if (theta > RETENS_UNTIL) { S.lenFixed = true; S.retens = false; }
-  } else S.alpha2 = D < S.L2 ? Math.acos(D / S.L2) : 0;
-  const a = Math.max(S.alpha2, 0.5 * DEG);
+  // O comprimento da corda de tração é fixado quando a pessoa começa a puxar (α do controle em θ₀).
+  if (!S.lenFixed) { S.L2 = pullDist(theta) / Math.cos(pullAlphaDeg * DEG); S.lenFixed = true; }
   // força: sobe em 1,5 s; a pessoa solta entre 8° e 15° de inclinação
   const k = smooth((t - S.tPull) / 1.5) * (1 - sstep(8 * DEG, 15 * DEG, theta));
-  const beta = Math.atan2(Py / 2 - HAND_Y, PERSON_DX);          // corda 3 sobe até o ponto puxado
-  const Feff = pullF * k * Math.cos(beta);
-  S.k = k; S.D2 = D; S.Fapp = pullF * k;
-  S.T = Feff / (2 * Math.sin(a));
-  S.gain = Math.cos(beta) / (2 * Math.sin(a));
-  S.tau = S.T * Math.cos(a) * A2.z * Py / D;
-  S.T1 = (Feff / 2) / (ANCHOR.x / L_ROPE);                     // componente lateral levada pela corda guia
+  const c = pullCalc(theta, S.L2, pullF * k);
+  S.k = k; S.D2 = c.D; S.Fapp = pullF * k; S.alpha2 = c.alpha;
+  S.T = c.T; S.gain = c.gain; S.tau = c.tau;
+  S.T1 = (pullF * k * Math.cos(c.beta) / 2) / (ANCHOR.x / L_ROPE);   // componente lateral levada pela corda guia
   return S.tau;
 }
 /** Previsão (antes do Play) com os valores dos controles, na inclinação inicial. */
+/** Menor sobra de torque (tração − peso) de θ₀ até a vertical: como α cresce no caminho, não basta vencer no início. */
+function pullMargin(theta0) {
+  const Lr = pullDist(theta0) / Math.cos(pullAlphaDeg * DEG);
+  let m = Infinity;
+  for (let i = 0; i <= 24; i++) {
+    const th = theta0 * (1 - i / 24);
+    m = Math.min(m, pullCalc(th, Lr, pullF).tau - K_GRAV * I_HINGE * Math.sin(-th));
+  }
+  return m;
+}
 function pullPreview() {
-  const Py = R_TIE * Math.cos(BACKLEAN), D = Math.hypot(Py, A2.z - R_TIE * Math.sin(BACKLEAN)), a = pullAlphaDeg * DEG;
-  const beta = Math.atan2(Py / 2 - HAND_Y, PERSON_DX);
-  const T = pullF * Math.cos(beta) / (2 * Math.sin(a));
-  const tau = T * Math.cos(a) * A2.z * Py / D, tauBack = K_GRAV * I_HINGE * Math.sin(-BACKLEAN);
-  const maxLean = Math.asin(Math.min(1, tau / (K_GRAV * I_HINGE))) / DEG;   // maior θ₀ que essa tração vence
-  return { T, gain: T / pullF, tau, tauBack, ok: tau > tauBack, maxLean };
+  const Lr = pullDist(BACKLEAN) / Math.cos(pullAlphaDeg * DEG);
+  const c = pullCalc(BACKLEAN, Lr, pullF), tauBack = K_GRAV * I_HINGE * Math.sin(-BACKLEAN);
+  let maxLean = 0;                                                    // maior θ₀ que essa tração leva até a vertical
+  while (maxLean < 30 && pullMargin(-(maxLean + 0.1) * DEG) > 0) maxLean += 0.1;
+  return { T: c.T, gain: c.gain, tau: c.tau, tauBack, ok: pullMargin(BACKLEAN) > 0, maxLean, alphaV: pullCalc(0, Lr, pullF).alpha };
 }
 function updatePullUI() {
   document.getElementById('vF').textContent = `${pullF} N`;
@@ -1370,7 +1377,7 @@ function updatePullUI() {
   document.getElementById('vLean').textContent = `${fmt(-BACKLEAN / DEG, 1)}°`;
   document.getElementById('vSide').textContent = sideDir() ? `${fmt(Math.abs(SIDE0) / DEG, 1)}° ${sideDir()}` : '0°';
   if (pullEnabled()) {
-    pill.textContent = `T ≈ ${fmt(pv.T / 1000, 2)} kN (×${fmt(pv.gain, 1)}) · τ ${fmt(pv.tau / 1000, 1)} ${pv.ok ? '>' : '<'} ${fmt(pv.tauBack / 1000, 1)} kN·m ${pv.ok ? '✓' : '✗ insuficiente'} · θ₀ máx ≈ ${fmt(pv.maxLean, 1)}°`;
+    pill.textContent = `T ≈ ${fmt(pv.T / 1000, 2)} kN (×${fmt(pv.gain, 1)}; α ${fmt(pullAlphaDeg, 1)}° → ${fmt(pv.alphaV / DEG, 1)}° na vertical) · τ ${fmt(pv.tau / 1000, 1)} ${pv.tau > pv.tauBack ? '>' : '<'} ${fmt(pv.tauBack / 1000, 1)} kN·m ${pv.ok ? '✓' : pv.tau > pv.tauBack ? '✗ trava antes da vertical' : '✗ insuficiente'} · θ₀ máx ≈ ${fmt(pv.maxLean, 1)}°`;
     pill.className = 'pill ' + (pv.ok ? 'ok' : 'bad');
   } else {
     const ok = BACKLEAN === 0;
@@ -1554,7 +1561,7 @@ function resetSim() {
   setGuideLength();
   Object.assign(S, { t: 0, theta: BACKLEAN, phi: SIDE0, omega: 0, falling: false, impacted: false, settled: false, settleT: 0,
     tFallStart: 0, tImpact: 0, impactV: 0, squash: 1, squashV: 0, cracked: false, sawLast: 0, endT: 0,
-    dyn: false, tPull: 0, lenFixed: false, retens: false, L2: 0, alpha2: 0, k: 0, T: 0, gain: 0, tau: 0, T1: 0, Fapp: 0, stuck: false });
+    dyn: false, tPull: 0, lenFixed: false, L2: 0, alpha2: 0, k: 0, T: 0, gain: 0, tau: 0, T1: 0, Fapp: 0, stuck: false });
   setNotch(NOTCH_OUT + 0.01); setKerf(0);
   parts.forEach(p => p.alive = false);
   crown.scale.set(1, 1, 1);
@@ -1579,9 +1586,9 @@ const buildStages = () => ({
     + (SIDE0 > 0.01 * DEG ? ' Com a inclinação para −X, P_tronco anda num plano x = constante: a queda segue paralela a +Z.' : '')
     + (SIDE0 < -0.01 * DEG ? ' Inclinação para +X: a corda guia afrouxa e a árvore desvia do alvo — veja a direção da queda.' : '')],
   pull:  ['Tração lateral — alavanca de arranque', `Uma pessoa puxa pelo meio a corda de tração, a 90° dela. Com desvio α pequeno, T = F / (2·sen α) fica muitas vezes maior que a força da pessoa e vence a inclinação contrária de ${fmt(-BACKLEAN / DEG, 1)}°. A corda guia absorve a componente lateral.`
-    + (BACKLEAN < -2.5 * DEG ? ' Enquanto a árvore está atrás da vertical, um ajudante recolhe a folga na estaca (catraca), mantendo α pequeno.' : '')],
+    + ' Como a corda tem comprimento fixo, à medida que a árvore avança α aumenta e o ganho T/F cai.'],
   stuck: pullEnabled()
-    ? ['Força insuficiente', `O torque da tração não vence o peso da inclinação contrária (θ₀ = ${fmt(-BACKLEAN / DEG, 1)}°). Aumente F, diminua α ou use cunhas no corte de abate — e use Replay. Não termine o corte: a árvore cairia para trás, sobre o galpão.`]
+    ? ['Força insuficiente', `O torque da tração não vence o peso da inclinação contrária (θ₀ = ${fmt(-BACKLEAN / DEG, 1)}°): conforme a árvore avança, α aumenta e a tração cai até equilibrar o peso. Aumente F, diminua α ou use cunhas no corte de abate — e use Replay. Não termine o corte: a árvore cairia para trás, sobre o galpão.`]
     : ['Sem tração: árvore apoiada para trás', `Com θ₀ = ${fmt(-BACKLEAN / DEG, 1)}° para trás, a gravidade puxa a árvore contra as cordas, na direção do galpão. A corda guia sozinha não a faz cair para a frente: ative a corda de tração.`],
   rest:  ['Impacto e acomodação', SIDE0 < -0.01 * DEG
     ? 'Contato com o solo. Sem a corda guia para segurar a inclinação para +X, a árvore desviou do alvo: a guia só controla o lado oposto à sua estaca.'
@@ -1647,7 +1654,7 @@ function stepSim(dt) {
   }
   // inclinação lateral para +X: sem a corda guia para segurar, cresce durante a queda
   S.phi = SIDE0 < 0 ? SIDE0 * (1 + 2.2 * sstep(0, 55 * DEG, S.theta)) : SIDE0;
-  S.stuck = S.dyn && !S.falling && S.t - S.tPull > 3.5 && S.theta < BACKLEAN + 0.3 * DEG;
+  S.stuck = S.dyn && !S.falling && S.t - S.tPull > 3.5 && Math.abs(S.omega) < 0.05 * DEG;   // parou antes de tombar
   // --- Acomodação da copa (mola amortecida) ---
   if (S.impacted) {
     const target = 0.62;
@@ -1723,7 +1730,6 @@ function applyState() {
   $('rGain').textContent = pOn ? `×${fmt(S.gain, 1)} (α = ${fmt(S.alpha2 / DEG, 1)}°)` : '—';
   $('rTau').textContent = pOn ? `${fmt(S.tau / 1000, 1)} / ${fmt(Math.max(0, -K_GRAV * I_HINGE * Math.sin(S.theta)) / 1000, 1)} kN·m` : '—';
   $('rLean').textContent = BACKLEAN < -0.01 * DEG ? `${fmt(-BACKLEAN / DEG, 1)}° (τ = ${fmt(K_GRAV * I_HINGE * Math.sin(-BACKLEAN) / 1000, 1)} kN·m)` : '0°';
-  if (S.retens && S.k > 0.02) $('rGain').textContent += ' · catraca';
   // corda guia: carga da inclinação lateral para −X (τ_lado = K·I·sen φ, braço ≈ 5,66 m) + componente da tração
   const t1Side = SIDE0 > 0 && !S.impacted ? K_GRAV * I_HINGE * Math.sin(SIDE0) / RHO : 0;
   const t1 = t1Side + (pOn ? S.T1 : 0);
