@@ -981,6 +981,8 @@ UI = buildSidebar({ readout: document.getElementById('readout'), theory: documen
   site: buildSitePanel({ site: SITE, L: L_ROPE, pullStake: A2.z }) });
 document.getElementById('sitePanel').refresh({ tree: FIELD, K_I, speciesDap: SPECIES.arvore.dap });
 initLayout();
+// O botão de trocar de modo leva junto a locação (e o resto do endereço)
+document.querySelectorAll('a.btnLink').forEach(a => { a.search = location.search; });
 updatePullUI();
 document.getElementById('tgCrown').addEventListener('change', e => { crown.visible = e.target.checked; });
 

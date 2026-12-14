@@ -1423,6 +1423,8 @@ UI = buildSidebar({ readout: document.getElementById('readout'),
   onRope: r => { ropeSpec = r; setPlaying(false); resetSim(); updatePullUI(); },
   site: buildSitePanel({ site: SITE, L: L_ROPE, pullStake: A2.z, extra: () => ({ especie: curSpecies }) }) });
 initLayout();
+// O botão de trocar de modo leva junto a locação (e o resto do endereço)
+document.querySelectorAll('a.btnLink').forEach(a => { a.search = location.search; });
 updatePullUI();
 
 // Seletor de espécie: troca na hora, sem recarregar (funciona com o arquivo aberto localmente)

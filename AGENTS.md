@@ -20,6 +20,7 @@ a cena é montada uma vez, então o painel "Árvore e locação" aplica recarreg
   (vite-plugin-singlefile; uma passada por página, porque o plugin não aceita várias entradas).
 - `npm test`: testes (vitest).
 - `npm run preview`: serve `dist/`.
+- Publicação: `.github/workflows/pages.yml` testa, gera e publica `dist/` no GitHub Pages a cada push na `main`.
 
 ## Regras
 - Three.js fixado em 0.160.0 e importado do npm (`three`, `three/addons/...`): o build não
