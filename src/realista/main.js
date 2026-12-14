@@ -372,6 +372,30 @@ function buildSpecies(key) {
     });
   }
 
+  /* ---- Fibras da dobradiça rompida (só aparecem depois do impacto) ----
+     Lascas em pé no topo do toco, na faixa da dobradiça (entre o fim do corte de abate e o
+     vértice do entalhe), puxadas para +Z pelo tronco que se soltou. Posições por um hash
+     fixo, sem rand(): a ordem dos sorteios define o cenário e não pode mudar. */
+  const fiberHash = i => { const s = Math.sin(i * 127.1 + (IS_PALM ? 311.7 : 74.7)) * 43758.5453; return s - Math.floor(s); };
+  const fibers = new THREE.Group();
+  fibers.visible = false;
+  stumpGroup.add(fibers);
+  const fiberMat = new THREE.MeshStandardMaterial({ map: freshTex, roughness: 0.9 });
+  const nFib = IS_PALM ? 30 : 18;
+  for (let i = 0; i < nFib; i++) {
+    const h = k => fiberHash(i * 5 + k);
+    const w = IS_PALM ? 0.005 + 0.004 * h(0) : 0.012 + 0.016 * h(0);       // palmeira: fibras finas e longas
+    const l = IS_PALM ? 0.1 + 0.16 * h(1) : 0.04 + 0.11 * h(1);
+    const g = new THREE.BoxGeometry(w, l, w * 0.6); g.translate(0, l / 2, 0);
+    const f = new THREE.Mesh(g, fiberMat);
+    const z = HINGE_BACK + (NOTCH_APEX - HINGE_BACK) * h(2);
+    const xMax = Math.sqrt(Math.max(0, R_BASE * R_BASE - z * z)) * 0.92;
+    f.position.set((h(3) * 2 - 1) * xMax, 0, z);
+    f.rotation.set(0.35 + 0.6 * h(4), 0, (h(1) - 0.5) * 0.5);               // inclinadas para +Z (sentido da queda)
+    f.castShadow = true;
+    fibers.add(f);
+  }
+
 
   const logGeo = new THREE.CylinderGeometry(R_TOP, R_BASE, H, IS_PALM ? 24 : 32, 48);
   logGeo.translate(0, H / 2, 0);
@@ -564,16 +588,16 @@ function buildSpecies(key) {
   const knot = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), ropeMat);
   knot.position.set(tieR, R_TIE, 0); pivotGroup.add(knot);
 
-  return { key, stumpGroup, pivotGroup, crown, crownMats, knot };
+  return { key, stumpGroup, pivotGroup, crown, crownMats, knot, fibers };
 }
 const SPECIES = { arvore: buildSpecies('arvore'), geriva: buildSpecies('geriva') };
-let crown, crownMats, knot, curSpecies;
+let crown, crownMats, knot, fibers, curSpecies;
 /** Torna visível a espécie escolhida e aplica suas constantes. */
 function activateSpecies(key) {
   setSpeciesConsts(key);
   curSpecies = key;
   Object.values(SPECIES).forEach(sp => { sp.stumpGroup.visible = sp.pivotGroup.visible = sp.key === key; });
-  ({ crown, crownMats, knot } = SPECIES[key]);
+  ({ crown, crownMats, knot, fibers } = SPECIES[key]);
 }
 activateSpecies(START_SPECIES);
 
@@ -694,6 +718,63 @@ function impactDust(strength) {
       max: rr(2.5, 4.5), size: rr(0.06, 0.12), color: rand() < 0.7 ? [0.3, 0.48, 0.18] : [0.55, 0.42, 0.2], g: 2.2, drag: 1.6, flutter: 6 });
   }
 }
+/** Ruptura da dobradiça: lascas e fibras saltam do toco quando o tronco se solta. */
+function hingeBurst() {
+  const n = IS_MOBILE ? 50 : 90;
+  for (let i = 0; i < n; i++)
+    emit({ pos: V(rr(-0.85, 0.85) * R_BASE, rr(0, 0.08), rr(HINGE_BACK, NOTCH_APEX)), vel: V(rr(-2, 2), rr(1, 3.4), rr(0.2, 2.6)),
+      max: rr(0.7, 1.5), size: rr(0.03, 0.08), color: rand() < 0.6 ? [0.86, 0.72, 0.5] : [0.62, 0.47, 0.3], g: 9.8, drag: 0.5 });
+}
+
+/* Galhos quebrados no impacto: pedaços que saltam da copa, giram, quicam e assentam deitados.
+   Só visual (não entram na dinâmica da queda). Na palmeira, pedaços de ráquis e folhas secas. */
+const DEB_N = IS_MOBILE ? 8 : 14;
+const debGeo = new THREE.CylinderGeometry(0.65, 1, 1, 6);              // unitário: escala (r, l, r) por pedaço
+const debMat = { arvore: new THREE.MeshStandardMaterial({ color: 0x5c4634, roughness: 1 }),
+                 geriva: new THREE.MeshStandardMaterial({ color: 0x8f7d4c, roughness: 1 }) };
+const debris = Array.from({ length: DEB_N }, () => {
+  const m = new THREE.Mesh(debGeo, debMat.arvore);
+  m.visible = false; m.castShadow = true; scene.add(m);
+  return { m, vel: V(0, 0, 0), w: V(0, 0, 0), r: 0, rest: false, restQ: new THREE.Quaternion() };
+});
+const eTmp = new THREE.Euler(), qTmp = new THREE.Quaternion();
+function breakBranches(strength) {
+  const sw = Math.sqrt(H_SCALE);
+  debris.forEach(d => {
+    d.r = (IS_PALM ? rr(0.012, 0.022) : rr(0.02, 0.05)) * sw;
+    d.m.material = debMat[curSpecies];
+    d.m.scale.set(d.r, rr(0.35, 1.1) * sw, d.r);
+    // nasce na copa já deitada (coordenadas locais da árvore -> mundo), logo acima do solo
+    d.m.position.set(rr(-0.8, 0.8) * SC.crownWide, rr(SC.crownFrom, SC.crownReach), rr(-0.2, 0.6)).applyMatrix4(treePivot.matrixWorld);
+    d.m.position.y = Math.max(d.m.position.y, terrainH(d.m.position.x, d.m.position.z) + 0.2);
+    d.m.quaternion.setFromEuler(eTmp.set(rr(0, 6.28), rr(0, 6.28), rr(0, 6.28)));
+    d.vel.set(rr(-2.2, 2.2), rr(2, 4.5) * strength, rr(-1.2, 2));
+    d.w.set(rr(-9, 9), rr(-9, 9), rr(-9, 9));
+    d.rest = false; d.m.visible = true;
+  });
+}
+function updateDebris(dt) {
+  if (dt <= 0) return;
+  for (const d of debris) {
+    if (!d.m.visible) continue;
+    if (d.rest) { d.m.quaternion.slerp(d.restQ, Math.min(1, 8 * dt)); continue; }   // termina de deitar
+    d.vel.y -= 9.8 * dt;
+    d.vel.multiplyScalar(Math.max(0, 1 - 0.4 * dt));
+    d.m.position.addScaledVector(d.vel, dt);
+    d.m.quaternion.multiply(qTmp.setFromEuler(eTmp.set(d.w.x * dt, d.w.y * dt, d.w.z * dt)));
+    const gy = terrainH(d.m.position.x, d.m.position.z) + d.r;
+    if (d.m.position.y < gy) {
+      d.m.position.y = gy;
+      if (d.vel.y < -1.5) {                                    // quica e perde energia
+        d.vel.set(d.vel.x * 0.45, -d.vel.y * 0.3, d.vel.z * 0.45); d.w.multiplyScalar(0.5);
+      } else {                                                 // assenta com o eixo na horizontal
+        d.rest = true;
+        d.restQ.setFromEuler(eTmp.set(Math.PI / 2, Math.atan2(d.vel.x, d.vel.z) + rr(-0.6, 0.6), 0, 'YXZ'));
+      }
+    }
+  }
+}
+function clearDebris() { debris.forEach(d => { d.m.visible = false; d.rest = false; }); }
 
 /* =========================================================================
    10. CAMADA RAIO-X / GEOMETRIA (linhas luminosas + rótulos)
@@ -1132,11 +1213,13 @@ const S = {};
 function resetSim() {
   setGuideLength();
   Object.assign(S, { t: 0, theta: BACKLEAN, phi: SIDE0, omega: 0, falling: false, impacted: false, settled: false, settleT: 0,
-    tFallStart: 0, tImpact: 0, impactV: 0, squash: 1, squashV: 0, cracked: false, sawLast: 0, endT: 0,
+    tFallStart: 0, tImpact: 0, impactV: 0, squash: 1, squashV: 0, cracked: false, sawLast: 0, endT: 0, rupOff: V(0, 0, 0),
     dyn: false, tPull: 0, lenFixed: false, L2: 0, alpha2: 0, k: 0, T: 0, gain: 0, tau: 0, Tpeak: 0, T1peak: 0, beta: 0, stretch: 0, Fapp: 0, stuck: false });
   setNotch(NOTCH_OUT + 0.01); setKerf(0);
   parts.forEach(p => p.alive = false);
   crown.scale.set(1, 1, 1);
+  treePivot.position.set(0, 0, 0);
+  clearDebris();
   sawStop();
 }
 resetSim();
@@ -1164,7 +1247,7 @@ const buildStages = () => ({
     : ['Sem tração: árvore apoiada para trás', `Com θ₀ = ${fmt(-BACKLEAN / DEG, 1)}° para trás, a gravidade puxa a árvore contra as cordas, na direção do galpão. A corda guia sozinha não a faz cair para a frente: ative a corda de tração.`],
   rest:  ['Impacto e acomodação', SIDE0 < -0.01 * DEG
     ? 'Contato com o solo. Sem a corda guia para segurar a inclinação para +X, a árvore desviou do alvo: a guia só controla o lado oposto à sua estaca.'
-    : 'Contato com o solo: poeira, folhas e acomodação da copa. P_tronco permaneceu num plano x = constante: queda paralela à direção de 90° da linha de base.']
+    : 'Contato com o solo: a dobradiça rompe e o pé do tronco escorrega do toco, galhos quebram e a copa se acomoda. Até o impacto, P_tronco permaneceu num plano x = constante: queda paralela à direção de 90° da linha de base.']
 });
 let STAGES = buildStages();
 function stageKey() {
@@ -1174,6 +1257,23 @@ function stageKey() {
   if (S.t >= TL.backStart) return 'back';
   if (S.t >= TL.notchStart) return 'notch';
   return 'prep';
+}
+
+/**
+ * Deslocamento do tronco quando a dobradiça rompe no impacto (só visual, não muda a queda).
+ * O pé avança ≈ 1,1 raio em +Z para sair de cima do toco e desce até a casca tocar o chão.
+ * Se a corda guia estiver esticada, o ponto de amarração continua sobre a esfera de raio L1
+ * em torno da estaca: a corda puxa o tronco de lado, rumo à estaca (deslocamento em x).
+ */
+function ruptureOffset() {
+  const off = V(0, GROUND + R_BASE * Math.sin(S.theta) + 0.01, R_BASE * 1.1);
+  treePivot.position.set(0, 0, 0); treePivot.rotation.set(S.theta, 0, S.phi); treePivot.updateMatrixWorld(true);
+  const p0 = V(0, R_TIE, 0).applyMatrix4(treePivot.matrixWorld);
+  if (L1 - p0.distanceTo(ANCHOR) < 0.02) {                     // corda guia esticada
+    const d = p0.clone().add(off).sub(ANCHOR), rem = L1 * L1 - d.y * d.y - d.z * d.z;
+    if (rem > 0) off.x = Math.max(-0.8, Math.min(0.8, -Math.sqrt(rem) - d.x));
+  }
+  return off;
 }
 
 /** Passo da simulação (dt já multiplicado pela velocidade). */
@@ -1216,6 +1316,8 @@ function stepSim(dt) {
           shake = 0.35 * (0.5 + 0.5 * k);
           S.squashV = -2.2;                               // copa comprime contra o solo
           S.omega = -S.omega * 0.12;                      // pequeno quique
+          S.rupOff = ruptureOffset();                     // dobradiça rompe: o pé do tronco sai do toco
+          hingeBurst(); breakBranches(0.6 + 0.4 * k); sndCrack();
         } else if (S.omega > 0.05) S.omega = -S.omega * 0.25;
         else { S.omega = 0; S.settled = true; }
       }
@@ -1246,7 +1348,14 @@ function applyState() {
   const windAmt = S.falling ? Math.max(0, 1 - (S.t - S.tFallStart) * 2) : 1;
   windU.uWind.value = 0.35 + 0.65 * windAmt;
   crown.rotation.z = Math.sin(elapsed * 0.9) * 0.006 * windAmt;
-  crown.rotation.x = Math.sin(elapsed * 0.7 + 1) * 0.004 * windAmt;
+  // depois do impacto a copa ainda "vibra" um pouco (oscilação amortecida dos galhos de cima)
+  const wobble = S.impacted ? 0.01 * Math.exp(-3.2 * S.settleT) * Math.sin(15 * S.settleT) : 0;
+  crown.rotation.x = Math.sin(elapsed * 0.7 + 1) * 0.004 * windAmt + wobble;
+  // ruptura da dobradiça (só visual): o pé do tronco escorrega do toco e assenta no chão em ≈ 0,5 s
+  const kRup = S.impacted ? 1 - Math.pow(1 - Math.min(1, S.settleT / 0.5), 3) : 0;
+  treePivot.position.copy(S.rupOff).multiplyScalar(kRup);
+  fibers.visible = kRup > 0;
+  fibers.scale.set(1, Math.max(0.01, kRup), 1);
   treePivot.updateMatrixWorld(true);
   notchLocal.forEach((p, i) => notchWorld[i].copy(p).applyMatrix4(treePivot.matrixWorld));
 
@@ -1393,6 +1502,7 @@ function loop() {
   }
   applyState();
   updateParticles(playing ? dt : 0);
+  updateDebris(playing ? dt : 0);
   updateCamera(rdt);
   controls.update();
 
