@@ -10,6 +10,7 @@ import { fmt, clamp01, smooth, sstep } from '../core/math.js';
 import { pullCalc, ropeLength, pullCurve, stopAngle, pullPreview as corePullPreview } from '../core/pull.js';
 import { ROPES, DEFAULT_ROPE } from '../core/ropes.js';
 import { initLayout, buildSidebar, renderStartPanel, renderRopePanel } from '../ui/panels.js';
+import { ropeLoadTint, makeLoadHalo, setLoadHalo } from '../ui/ropeTint.js';
 import { guideTension } from '../core/guide.js';
 import { treeMass, HINGE_DAMP, pullRamp, hingeSubstep, simulateFall } from '../core/hinge.js';
 // random.js precisa ser o primeiro consumidor do RNG: a ordem das chamadas define o cenário
@@ -845,6 +846,11 @@ trail.renderOrder = 21; xray.add(trail);
 const ropeGlow = new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(0, 0, 0), V(1, 0, 0)]),
   new THREE.LineBasicMaterial({ color: 0x38c6ff, depthTest: false, transparent: true, toneMapped: false }));
 ropeGlow.renderOrder = 22; xray.add(ropeGlow);
+// Halos coloridos pela carga do instante (só com o Raio-X ligado): verde, âmbar ou vermelho
+const guideHalo = makeLoadHalo(0.075); scene.add(guideHalo);
+const pullHalo = new THREE.Mesh(new THREE.BufferGeometry(),
+  new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, toneMapped: false }));
+pullHalo.renderOrder = 5; pullHalo.visible = false; scene.add(pullHalo);
 const tieMark = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), glow(0x46d39a)); tieMark.renderOrder = 22; xray.add(tieMark);
 const ancMark = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), glow(0xff4d3d)); ancMark.position.copy(ANCHOR); ancMark.renderOrder = 22; xray.add(ancMark);
 const lblTie = xLabel(`Amarração (${tieText(SITE)})`, 'lbl3d green big', xray, V());
@@ -1417,6 +1423,13 @@ function applyState() {
   const g1 = S.impacted ? { T: 0, side: 0 } : guideTension({ K: K_GRAV, I: I_HINGE, phi: S.phi, theta: S.theta, omega: S.omega,
     Fside: pOn ? S.Fapp * Math.cos(S.beta) / 2 : 0 });
   S.T1peak = Math.max(S.T1peak, g1.T);
+  setLoadHalo(guideHalo, rope, g1.T, ropeSpec, xray.visible);
+  const t2 = ropeLoadTint(pOn ? S.T : 0, ropeSpec);
+  pullHalo.visible = xray.visible && pullEnabled() && t2.k > 0.02;
+  if (pullHalo.visible) {
+    setTube(pullHalo, _pts, 0.07);
+    pullHalo.material.color.setHex(t2.color); pullHalo.material.opacity = 0.12 + 0.43 * t2.k;
+  }
   UI.chart.setCursor(S.theta);
   renderRopePanel(UI.rope, ropeSpec, {
     pull: pullEnabled() ? { now: pOn ? S.T : 0, peak: S.Tpeak } : null,

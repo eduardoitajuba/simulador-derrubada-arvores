@@ -10,6 +10,7 @@ import { pullCalc, ropeLength, pullCurve, pullPreview as corePullPreview } from 
 import { guideTension } from '../core/guide.js';
 import { ROPES, DEFAULT_ROPE } from '../core/ropes.js';
 import { initLayout, buildSidebar, renderStartPanel, renderRopePanel } from '../ui/panels.js';
+import { makeLoadHalo, setLoadHalo } from '../ui/ropeTint.js';
 import { treeMass, pullRamp, simulateFall, sampleFall, timeForTheta } from '../core/hinge.js';
 
 /* =========================================================================
@@ -356,6 +357,8 @@ const rope = new THREE.Mesh(
 );
 rope.castShadow = true;
 scene.add(rope);
+// Halo colorido pela carga do instante (com "Vetores" ligado): verde, âmbar ou vermelho, como no painel
+const guideHalo = makeLoadHalo(0.11); scene.add(guideHalo);
 
 /* =========================================================================
    8. TRAJETÓRIA DO PONTO DE AMARRAÇÃO (arco de raio 8 no plano x = 0)
@@ -478,6 +481,7 @@ pullLabels.push(makeLabel(`Estaca de tração (${fmt(A2.z, 1)} m)`, 'lbl3d amber
 // cordas: 2 segmentos da corda de tração (P–M e M–A2) e a corda de puxar (M–mãos)
 const seg = (mat, r) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1, 8), mat); pullGroup.add(m); return m; };
 const rope2a = seg(pullMat, 0.03), rope2b = seg(pullMat, 0.03);
+const halo2a = makeLoadHalo(0.1), halo2b = makeLoadHalo(0.1); pullGroup.add(halo2a, halo2b);
 const sag2 = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffa24a }));
 pullGroup.add(sag2);
 const rope3 = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x38c6ff }));
@@ -818,10 +822,16 @@ function applyState(t) {
   // segurança das cordas: carga agora × pico ao longo de toda a queda simulada
   const kNow = pullOn() ? pullRamp(t, PULL_T0, theta) : 0;
   const omegaNow = t > T.fallStart ? sampleFall(SIM, t - T.fallStart).omega : 0;
+  const pullNow = pullOn() && kNow > 0.02 ? pullForces(theta, pullAlphaDeg, pullF * kNow).T : 0;
+  const guideNow = guideLoad(theta, omegaNow, kNow);
   renderRopePanel(UI.rope, ropeSpec, {
-    pull: pullOn() ? { now: kNow > 0.02 ? pullForces(theta, pullAlphaDeg, pullF * kNow).T : 0, peak: SIM.peakPull } : null,
-    guide: { now: guideLoad(theta, omegaNow, kNow), peak: SIM.peakGuide }
+    pull: pullOn() ? { now: pullNow, peak: SIM.peakPull } : null,
+    guide: { now: guideNow, peak: SIM.peakGuide }
   }, { guideSlack: SIDE0 < 0 });
+  // halos das cordas: cor da carga do instante, com os vetores
+  setLoadHalo(guideHalo, rope, guideNow, ropeSpec, vecGroup.visible);
+  setLoadHalo(halo2a, rope2a, pullNow, ropeSpec, vecGroup.visible);
+  setLoadHalo(halo2b, rope2b, pullNow, ropeSpec, vecGroup.visible);
   const ld = new THREE.Vector3(-Math.sin(SIDE0), 0, -Math.sin(LEAN));
   const lv = ld.length() > 0.0005 && theta < 1 * DEG;
   leanArrow.visible = lv; showL(lblLean, lv);
