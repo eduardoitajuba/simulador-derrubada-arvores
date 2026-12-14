@@ -5,8 +5,9 @@ corda guia até a estaca em (8, 0, 0), queda a 90° (+Z). Corda de tração late
 (T = F / (2·sen α)) contra a inclinação para trás θ₀. Textos e comentários em português.
 
 ## Páginas
-- `index.html` → `src/didatico/`: modo didático. A queda segue um roteiro de tempo
-  (`fallAngle`), mas para no equilíbrio de torques quando a tração é insuficiente.
+- `index.html` → `src/didatico/`: modo didático. A queda é simulada inteira com
+  `core/hinge.js` quando um controle muda e guardada como θ(t); animação, slider e etapas
+  leem essa tabela (dá para voltar e avançar no tempo).
 - `realista.html` → `src/realista/`: modo realista. A queda é integrada (corpo rígido
   na dobradiça), com espécies, áudio, partículas e camada Raio-X.
 - Os HTML da raiz têm só o markup; o CSS e o JS ficam em `src/`.

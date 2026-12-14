@@ -3,7 +3,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { DEG, H, R_TIE, ANCHOR, L_ROPE, A2 } from '../core/constants.js';
 import { fmt, clamp01, smooth, sstep } from '../core/math.js';
-import { pullCalc, ropeLength, stopAngle, pullPreview as corePullPreview } from '../core/pull.js';
+import { pullCalc, ropeLength, pullPreview as corePullPreview } from '../core/pull.js';
+import { treeMass, pullRamp, simulateFall, sampleFall, timeForTheta } from '../core/hinge.js';
 import { pullPillText } from '../core/pullText.js';
 
 /* =========================================================================
@@ -19,8 +20,8 @@ const T = {
   notchEnd: 8.0,   // entalhe direcional completo
   cutEnd:  11.0,   // corte de abate completo (fim da Etapa 2)
   fallStart:12.0,  // início do tombamento
-  fallEnd: 18.0,   // contato com o solo (θ = 90°)
-  total:   19.5
+  fallEnd: 18.0,   // contato com o solo (θ = 90°): recalculado pela simulação (computeFall)
+  total:   19.5    // fallEnd + 1,5 s
 };
 
 /* =========================================================================
@@ -429,9 +430,10 @@ vecLabels.push(lblT, lblV, lblG);
 const PERSON_DX = 10;
 const HAND_Y = 1.15;
 // Inclinação inicial para trás (−Z), contra as duas cordas — controle θ₀.
-// Torque do peso: τ = g·(m_t·H/2 + m_c·h_c)·sen θ₀ (árvore do modo realista: tronco 650 kg, copa 280 kg a 9,5 m)
+// Mesma árvore do modo realista (tronco 650 kg, copa 280 kg a 9,5 m): inércia I e K = g·Σ m·h / I
 let LEAN = 2 * DEG;
-const K_I = 9.81 * (650 * H / 2 + 280 * 9.5);
+const TREE = treeMass({ H, mTrunk: 650, mCrown: 280, hCrown: 9.5 });
+const K_I = TREE.K * TREE.I;                // g·Σ m·h [N·m]: torque do peso = K_I·sen θ
 const tauBack = () => K_I * Math.sin(LEAN);
 // Inclinação lateral φ₀: orientação da árvore = Rx(θ)·Rz(φ) (φ > 0 = para −X).
 // Para −X a corda guia fica esticada e segura: P_tronco anda no plano x = −8·sen φ₀ (queda paralela a +Z).
@@ -440,13 +442,13 @@ let SIDE0 = 0;
 const sideDir = () => SIDE0 > 0.01 * DEG ? '−X' : SIDE0 < -0.01 * DEG ? '+X' : '';
 const phiAt = theta => SIDE0 < 0 ? SIDE0 * (1 + 2.2 * sstep(0, 55 * DEG, theta)) : SIDE0;
 const guideLen = () => new THREE.Vector3(0, R_TIE, 0).applyEuler(new THREE.Euler(-LEAN, 0, SIDE0)).distanceTo(ANCHOR);
-const PULL_T0 = T.fallStart - 1.6;          // a pessoa começa a puxar pouco antes do tombamento
+const PULL_T0 = T.fallStart;                // a pessoa começa a puxar quando o corte libera a árvore
 let pullF = 300, pullAlphaDeg = 6;
 const pullOn = () => document.getElementById('tgPull').checked;
 const PULL_DESC = [
   ' Corda de tração (laranja) amarrada também a 8 m e ancorada a 16 m na direção da queda, fora do alcance da copa.',
   ' Ao final do corte, a pessoa puxa o meio da corda de tração de lado (−X): com α pequeno a tração é multiplicada. A corda estica sob carga, então α já aumenta ao puxar e o ganho real fica abaixo de 1/(2·sen α₀).',
-  ' Arranque: T = F / (2·sen α) puxa P_tronco para +Z. Com a inclinação, D diminui, α cresce, a corda afrouxa e a gravidade assume.'
+  ' Arranque: T = F / (2·sen α) puxa P_tronco para +Z. A árvore começa a andar assim que o torque da tração vence o do peso — antes de a pessoa chegar à força toda. Com a inclinação, D diminui, α cresce, a corda afrouxa e a gravidade assume.'
 ];
 
 const pullGroup = new THREE.Group(); scene.add(pullGroup);
@@ -522,12 +524,22 @@ const lblLean = makeLabel('', 'lbl3d red', scene, new THREE.Vector3(0.5, 0.5, -4
 
 /** Tração no ângulo θ com a corda fixada em θ₀ (por padrão, a inclinação inicial). */
 const pullForces = (theta, alphaDeg, F, theta0 = -LEAN) => pullCalc(theta, ropeLength(theta0, alphaDeg), F);
-/** Ângulo em que a árvore para (torque da tração = torque do peso para trás); null se ela passa da vertical e tomba. */
-let STOP = null;
-function computeStop() {
-  if (LEAN <= 0) return null;
-  if (!pullOn()) return -LEAN;                        // sem tração, nada a tira da inclinação para trás
-  return stopAngle({ theta0: -LEAN, alphaDeg: pullAlphaDeg, F: pullF, K: K_I });
+/* Queda simulada (src/core/hinge.js), a mesma dinâmica do modo realista. É recalculada quando um
+   controle muda e guardada como θ(t): a animação, o slider e as etapas leem essa tabela. */
+let SIM = null;
+let STOP = null;                                      // ângulo em que a árvore parou; null se tombou
+function computeFall() {
+  const on = pullOn(), theta0 = -LEAN, Lr = ropeLength(theta0, pullAlphaDeg);
+  SIM = simulateFall({
+    K: TREE.K, I: TREE.I, theta0,
+    tauExt: on ? (th, t) => pullCalc(th, Lr, pullF * pullRamp(t, 0, th)).tau : () => 0,
+    cosPhi: th => Math.cos(phiAt(th)),
+    // sem tração e sem inclinação: o estalo da dobradiça rompe o equilíbrio instável
+    kick: !on && LEAN === 0 ? { theta: 0.25 * DEG, omega: 0.9 * DEG } : null
+  });
+  STOP = SIM.stuck ? SIM.theta[SIM.theta.length - 1] : null;
+  T.fallEnd = T.fallStart + (SIM.stuck ? 6 : SIM.tImpact);
+  T.total = T.fallEnd + 1.5;
 }
 const pullPreview = () => corePullPreview({ theta0: -LEAN, alphaDeg: pullAlphaDeg, F: pullF, K: K_I });
 function updatePullUI() {
@@ -538,8 +550,8 @@ function updatePullUI() {
   document.getElementById('vLean').textContent = `${fmt(LEAN / DEG, 1)}°`;
   document.getElementById('rLean').textContent = LEAN > 0 ? `${fmt(LEAN / DEG, 1)}° (τ = ${fmt(tauBack() / 1000, 1)} kN·m)` : '0°';
   slider.min = (-LEAN / DEG).toFixed(1);
-  STOP = computeStop();
-  slider.max = STOP === null ? '90' : (STOP / DEG).toFixed(1);
+  computeFall();
+  slider.max = STOP === null ? '90' : (SIM.thetaMax / DEG).toFixed(1);
   lastStage = -1;                                     // atualiza o texto da etapa
   pill.className = 'pill ' + (pv.ok ? 'ok' : 'bad');
   document.getElementById('vSide').textContent = sideDir() ? `${fmt(Math.abs(SIDE0) / DEG, 1)}° ${sideDir()}` : '0°';
@@ -562,7 +574,7 @@ function updatePull(t, theta) {
   pullGroup.visible = on;
   pullLabels.forEach(l => showL(l, on));
   if (!on) { forceLabels.forEach(l => showL(l, false)); return; }
-  const k = smooth((t - PULL_T0) / 1.2) * (1 - smooth((theta / DEG - 8) / 7));
+  const k = pullRamp(t, PULL_T0, theta);                 // mesma rampa usada na simulação
   // corda elástica: T não é proporcional a F, então calcula com a força aplicada no instante (F·k)
   const f = pullForces(theta, pullAlphaDeg, pullF * k);
   const fFull = pullForces(theta, pullAlphaDeg, pullF);                 // escala dos vetores
@@ -685,25 +697,14 @@ const STAGES = [
 ];
 const stageOf = t => (t < T.prepEnd ? 0 : t < T.fallStart ? 1 : 2);
 
-/** Ângulo de queda [rad] em função do tempo — perfil acelerado (aproxima a queda sob gravidade). */
+/** Ângulo de queda [rad] em função do tempo: lido da queda simulada. */
 function fallAngle(t) {
-  const u = clamp01((t - T.fallStart) / (T.fallEnd - T.fallStart));
-  // tração insuficiente: a árvore avança devagar até o equilíbrio de torques e para ali
-  if (STOP !== null) return -LEAN + (STOP + LEAN) * smooth(clamp01((t - T.fallStart) / 2.5));
-  return -LEAN + (Math.PI / 2 + LEAN) * Math.pow(u, 2.2);      // parte da inclinação inicial −θ₀
+  if (t <= T.fallStart) return -LEAN;
+  return sampleFall(SIM, t - T.fallStart).theta;
 }
 /** Inversa: tempo correspondente a um ângulo (usado pelo slider). */
 function timeForAngle(theta) {
-  if (STOP !== null) {
-    const span = STOP + LEAN;
-    if (span <= 1e-6) return T.fallStart;
-    const v = clamp01((theta + LEAN) / span);
-    let lo = 0, hi = 1;                               // inverte smooth() por bissecção
-    for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; if (smooth(m) < v) lo = m; else hi = m; }
-    return T.fallStart + 2.5 * lo;
-  }
-  const u = Math.pow(clamp01((theta + LEAN) / (Math.PI / 2 + LEAN)), 1 / 2.2);
-  return T.fallStart + u * (T.fallEnd - T.fallStart);
+  return T.fallStart + timeForTheta(SIM, theta);
 }
 
 /* =========================================================================

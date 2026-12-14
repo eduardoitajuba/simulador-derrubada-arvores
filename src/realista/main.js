@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { DEG, G, H, R_TIE, ANCHOR, L_ROPE, A2 } from '../core/constants.js';
+import { DEG, H, R_TIE, ANCHOR, L_ROPE, A2 } from '../core/constants.js';
 import { fmt, clamp01, smooth, sstep } from '../core/math.js';
 import { pullCalc, ropeLength, pullPreview as corePullPreview } from '../core/pull.js';
 import { pullPillText } from '../core/pullText.js';
 import { guideTension } from '../core/guide.js';
+import { treeMass, HINGE_DAMP, pullRamp, hingeSubstep } from '../core/hinge.js';
 // random.js precisa ser o primeiro consumidor do RNG: a ordem das chamadas define o cenário
 import { rand, rr, vnoise, fbm } from './random.js';
 import { canvasTex, drawBark, drawEndGrain, drawFreshWood, drawGrass, drawLeaves, drawPalmEnd, drawRope, drawSoftDot, drawSoil, drawStipe } from './textures.js';
@@ -15,7 +16,7 @@ import { soundOn, ac, sndCrack, sndThud, sawStart, sawStop } from './audio.js';
 /* =========================================================================
    1. CONSTANTES GEOMÉTRICAS E FÍSICAS
    ========================================================================= */
-// H, R_TIE, ANCHOR (P_solo), L_ROPE, A2, G e DEG vêm de src/core/constants.js
+// H, R_TIE, ANCHOR (P_solo), L_ROPE, A2 e DEG vêm de src/core/constants.js
 const GROUND = -0.30;                           // cota do terreno na área de trabalho
 
 /* ---- Espécie (seletor na interface, troca SEM recarregar a página) ----
@@ -35,7 +36,7 @@ const SPECIES_DEF = {
     baseCam: { pos: [1.9, 0.5, 2.1], tgt: [0, 0.12, 0] },
     geralCam: { pos: [17, 7, 20], tgt: [2.5, 3, 5] } }
 };
-const DAMP = 0.05;                              // amortecimento (ar + fibras)
+const DAMP = HINGE_DAMP;                         // amortecimento (ar + fibras)
 const BACK_Y = 0.03;                            // corte de abate ligeiramente acima do piso
 let IS_PALM, SP, R_BASE, R_TOP, NOTCH_TOP, NOTCH_OUT, NOTCH_APEX, HINGE_BACK,
     M_TRUNK, M_CROWN, H_CROWN, I_HINGE, K_GRAV, THETA_IMPACT, KERF_MAX;
@@ -50,8 +51,7 @@ function setSpeciesConsts(key) {
   KERF_MAX = Math.PI - Math.acos(HINGE_BACK / R_BASE);      // fenda do corte de abate até a dobradiça
   // Massa/inércia (tronco = haste uniforme; copa = massa concentrada em h_c)
   M_TRUNK = SP.mTrunk; M_CROWN = SP.mCrown; H_CROWN = SP.hCrown;
-  I_HINGE = M_TRUNK * H * H / 3 + M_CROWN * H_CROWN * H_CROWN;
-  K_GRAV = G * (M_TRUNK * H / 2 + M_CROWN * H_CROWN) / I_HINGE;   // [1/s²]
+  ({ I: I_HINGE, K: K_GRAV } = treeMass({ H, mTrunk: M_TRUNK, mCrown: M_CROWN, hCrown: H_CROWN }));   // [kg·m²], [1/s²]
   THETA_IMPACT = SP.thetaImpact * DEG;                      // contato com o solo (estipe fino desce um pouco além de 90°)
 }
 const START_SPECIES = new URLSearchParams(location.search).get('especie') === 'geriva' ? 'geriva' : 'arvore';
@@ -899,7 +899,7 @@ function pullState(theta, t) {
   // O comprimento da corda de tração é fixado quando a pessoa começa a puxar (α do controle em θ₀).
   if (!S.lenFixed) { S.L2 = ropeLength(theta, pullAlphaDeg); S.lenFixed = true; }
   // força: sobe em 1,5 s; a pessoa solta entre 8° e 15° de inclinação
-  const k = smooth((t - S.tPull) / 1.5) * (1 - sstep(8 * DEG, 15 * DEG, theta));
+  const k = pullRamp(t, S.tPull, theta);
   const c = pullCalc(theta, S.L2, pullF * k, HANDS);
   S.k = k; S.D2 = c.D; S.Fapp = pullF * k; S.alpha2 = c.alpha;
   S.T = c.T; S.gain = c.gain; S.tau = c.tau;
@@ -1172,10 +1172,7 @@ function stepSim(dt) {
     const n = 8, h = dt / n, thMin = Math.min(BACKLEAN, 0);
     for (let i = 0; i < n; i++) {
       const tauPull = pullEnabled() ? pullState(S.theta, S.t) : 0;
-      const alpha = K_GRAV * Math.cos(S.phi) * Math.sin(S.theta) - DAMP * S.omega + tauPull / I_HINGE;
-      S.omega += alpha * h;
-      S.theta += S.omega * h;
-      if (S.theta < thMin) { S.theta = thMin; if (S.omega < 0) S.omega = 0; }   // corte de abate apoiado: não recua
+      hingeSubstep(S, h, { K: K_GRAV, damp: DAMP, cosPhi: Math.cos(S.phi), extAcc: tauPull / I_HINGE, thetaMin: thMin });
       if (S.theta >= THETA_IMPACT) {
         S.theta = THETA_IMPACT;
         if (!S.impacted) {                                // primeiro impacto
