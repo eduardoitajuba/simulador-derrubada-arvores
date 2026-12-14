@@ -36,7 +36,7 @@ function section(id, title, open) {
 export function buildSidebar({ readout, theory = null, onRope }) {
   const side = el('div', { id: 'side' });
   readout.parentNode.insertBefore(side, readout);
-  const pull = section('pullPanel', 'Previsão do arranque', true);
+  const pull = section('pullPanel', 'Previsão da tração', true);
   const chart = section('chartPanel', 'Tração ao longo da queda', true);
   const rope = section('ropePanel', 'Segurança das cordas', false);
   side.append(readout, pull, chart, rope);
@@ -59,42 +59,31 @@ export function buildSidebar({ readout, theory = null, onRope }) {
 }
 
 /**
- * Painel "Previsão do arranque": tração (pv de pullPreview, ou null se desligada) e/ou cunha.
- * fall: resultado da queda simulada com tudo junto { stuck, theta: [...] }; theta0: inclinação inicial.
- * wedge: { e, d, lift, force } ou null. Devolve o veredito curto para a barra.
+ * Painel "Previsão da tração" (pv de pullPreview, ou null se a tração está desligada).
+ * fall: resultado da queda simulada { stuck, theta: [...] }; theta0: inclinação inicial.
+ * Devolve o veredito curto para a barra.
  */
-export function renderStartPanel(panel, { pv, F, alphaDeg, wedge, fall, theta0 }) {
+export function renderStartPanel(panel, { pv, F, alphaDeg, fall, theta0 }) {
   const tbl = panel.querySelector('table'), v = panel.querySelector('.verdict'), sum = panel.querySelector('.sum');
-  panel.style.display = pv || wedge ? '' : 'none';
-  if (!pv && !wedge) return null;
-  const rows = [];
-  if (pv) {
-    const start = pv.start
+  panel.style.display = pv ? '' : 'none';
+  if (!pv) return null;
+  const start = pv.start
       ? (pv.start.F <= F ? `F ≈ ${Math.round(pv.start.F)} N · T ≈ ${fmt(pv.start.T / 1000)} kN` : `exige F ≈ ${pv.start.F < 1e5 ? Math.round(pv.start.F) + ' N' : '—'}`)
       : 'sem inclinação para trás';
-    rows.push(['Tração com a força toda', `≤ ${fmt(pv.T / 1000)} kN (×${fmt(pv.gain, 1)})`],
-      ['α sem carga → puxando', `${fmt(alphaDeg, 1)}° → ${fmt(pv.alpha / DEG, 1)}°`],
-      ['α na vertical', `${fmt(pv.alphaV / DEG, 1)}°`],
-      ['Tração: começa a andar com', start],
-      ['Torque no início: tração / peso', `${fmt(pv.tau / 1000, 1)} / ${fmt(pv.tauBack / 1000, 1)} kN·m`],
-      ['Maior θ₀ que só a tração vence', `${fmt(pv.maxLean, 1)}°`]);
-  }
-  if (wedge) rows.push(
-    ['Cunha: espessura · distância ao eixo', `${fmt(wedge.e * 100, 1)} cm · ${fmt(wedge.d, 2)} m`],
-    ['Giro que a cunha dá', `${fmt(wedge.lift / DEG, 1)}°`],
-    ['Força para cravar (início)', wedge.force > 1 ? `≈ ${fmt(wedge.force / 1000, 1)} kN` : '≈ 0'],
-    ['Maior θ₀ que só a cunha vence', `${fmt(wedge.lift / DEG, 1)}°`]);
+  const rows = [['Tração com a força toda', `≤ ${fmt(pv.T / 1000)} kN (×${fmt(pv.gain, 1)})`],
+    ['α sem carga → puxando', `${fmt(alphaDeg, 1)}° → ${fmt(pv.alpha / DEG, 1)}°`],
+    ['α na vertical', `${fmt(pv.alphaV / DEG, 1)}°`],
+    ['Começa a andar com', start],
+    ['Torque no início: tração / peso', `${fmt(pv.tau / 1000, 1)} / ${fmt(pv.tauBack / 1000, 1)} kN·m`],
+    ['Maior θ₀ que essa puxada vence', `${fmt(pv.maxLean, 1)}°`]];
   tbl.innerHTML = rows.map(([k, x]) => `<tr><td>${k}</td><td>${x}</td></tr>`).join('');
   const end = fall.theta[fall.theta.length - 1];
   let cls = 'st-perigo', txt, short;
   if (!fall.stuck) { cls = 'st-ok'; short = '✓ tomba'; txt = '✓ Passa da vertical: a gravidade assume e a árvore tomba para +Z.'; }
   else if (end > theta0 + 0.05 * DEG) {
     short = `✗ para em ${fmt(end / DEG, 1)}°`;
-    const why = [];
-    if (pv) why.push('a tração perde força porque α cresce');
-    if (wedge) why.push(`a cunha só levanta ${fmt(wedge.lift / DEG, 1)}°`);
-    txt = `✗ Avança, mas para em θ ≈ ${fmt(end / DEG, 1)}° (${why.join(' e ')}). Não termine o corte: a árvore pode voltar para trás.`;
-  } else { short = '✗ não arranca'; txt = '✗ Não sai do lugar: o arranque não vence o peso da inclinação para trás.'; }
+    txt = `✗ Avança, mas para em θ ≈ ${fmt(end / DEG, 1)}° (a tração perde força porque α cresce). Não termine o corte: a árvore pode voltar para trás.`;
+  } else { short = '✗ não arranca'; txt = '✗ Não sai do lugar: a tração não vence o peso da inclinação para trás.'; }
   v.className = `verdict ${cls}`; v.textContent = txt;
   sum.textContent = short; sum.className = `sum ${cls}`;
   return { short, cls };
