@@ -2,7 +2,10 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { DEG, H, R_TIE, ANCHOR, L_ROPE, A2 } from '../core/constants.js';
+import { DEG, H, R_TIE, ANCHOR, L_ROPE, A2, SITE, H_SCALE } from '../core/constants.js';
+import { tieText } from '../core/site.js';
+import { treeFromField, SPECIES as TREE_SPECIES } from '../core/tree.js';
+import { buildSitePanel } from '../ui/sitePanel.js';
 import { fmt, clamp01, smooth, sstep } from '../core/math.js';
 import { pullCalc, ropeLength, pullCurve, stopAngle, pullPreview as corePullPreview } from '../core/pull.js';
 import { ROPES, DEFAULT_ROPE } from '../core/ropes.js';
@@ -22,28 +25,36 @@ const GROUND = -0.30;                           // cota do terreno na área de t
 
 /* ---- Espécie (seletor na interface, troca SEM recarregar a página) ----
    As duas espécies são montadas ao abrir; o seletor só alterna a visível e
-   atualiza as constantes abaixo. A geometria-base (dobradiça, 2/3 H, estaca,
+   atualiza as constantes abaixo. A geometria-base (dobradiça, amarração, estaca,
    L, 90°) é idêntica; mudam o visual, os raios (que dimensionam a boca de
-   corte) e a distribuição de massa. */
+   corte) e a distribuição de massa — calculados do DAP e da altura (core/tree.js).
+   Medidas abaixo para a árvore de 12 m; copa e câmeras escalam com H_SCALE. */
 const SPECIES_DEF = {
   // Gerivá (Syagrus romanzoffiana): estipe fino e quase cilíndrico, copa pesada no topo
-  geriva: { rBase: 0.21, rTop: 0.17, mTrunk: 420, mCrown: 230, hCrown: 11.8,
+  geriva: {
     thetaImpact: 91.0, crownFrom: 9.5, crownReach: 15.5, crownWide: 3.2,
     baseCam: { pos: [1.3, 0.42, 1.5], tgt: [0, 0.1, 0] },
     geralCam: { pos: [18, 8.5, 21], tgt: [2.5, 4.5, 5] } },
   // Árvore folhosa genérica: tronco cônico, copa distribuída
-  arvore: { rBase: 0.38, rTop: 0.11, mTrunk: 650, mCrown: 280, hCrown: 9.5,
+  arvore: {
     thetaImpact: 89.2, crownFrom: 5, crownReach: 13, crownWide: 2.4,
     baseCam: { pos: [1.9, 0.5, 2.1], tgt: [0, 0.12, 0] },
     geralCam: { pos: [17, 7, 20], tgt: [2.5, 3, 5] } }
 };
 const DAMP = HINGE_DAMP;                         // amortecimento (ar + fibras)
 const BACK_Y = 0.03;                            // corte de abate ligeiramente acima do piso
+const SPECIES_R0 = { geriva: 0.21, arvore: 0.38 };           // raio da base da árvore de referência (12 m)
+let FIELD, SC;                                              // medidas de campo e enquadramentos escalados
 let IS_PALM, SP, R_BASE, R_TOP, NOTCH_TOP, NOTCH_OUT, NOTCH_APEX, HINGE_BACK,
     M_TRUNK, M_CROWN, H_CROWN, I_HINGE, K_GRAV, THETA_IMPACT, KERF_MAX;
 function setSpeciesConsts(key) {
   IS_PALM = key === 'geriva'; SP = SPECIES_DEF[key];
-  R_BASE = SP.rBase; R_TOP = SP.rTop;                       // raios do tronco/estipe
+  FIELD = treeFromField(key, SITE);                         // massas e raios pelo DAP e pela altura
+  R_BASE = FIELD.rBase; R_TOP = FIELD.rTop;                 // raios do tronco/estipe (padrão 0,38/0,11 e 0,21/0,17)
+  const rs = R_BASE / SPECIES_R0[key];                      // escala do close da base
+  SC = { crownFrom: SP.crownFrom * H_SCALE, crownReach: SP.crownReach * H_SCALE, crownWide: SP.crownWide * H_SCALE,
+         baseCam: { pos: SP.baseCam.pos.map(v => v * rs), tgt: SP.baseCam.tgt.map(v => v * rs) },
+         geralCam: { pos: SP.geralCam.pos.map(v => v * H_SCALE), tgt: SP.geralCam.tgt.map(v => v * H_SCALE) } };
   // Parâmetros do corte (proporcionais ao raio; dobradiça ≈ origem)
   NOTCH_TOP = R_BASE * 1.45;                                // altura do corte superior na face
   NOTCH_OUT = R_BASE + 0.08;                                // além da casca
@@ -51,7 +62,7 @@ function setSpeciesConsts(key) {
   HINGE_BACK = R_BASE * 0.16;                               // fim do corte de abate -> dobradiça ≈ 12% do diâmetro
   KERF_MAX = Math.PI - Math.acos(HINGE_BACK / R_BASE);      // fenda do corte de abate até a dobradiça
   // Massa/inércia (tronco = haste uniforme; copa = massa concentrada em h_c)
-  M_TRUNK = SP.mTrunk; M_CROWN = SP.mCrown; H_CROWN = SP.hCrown;
+  M_TRUNK = FIELD.mTrunk; M_CROWN = FIELD.mCrown; H_CROWN = FIELD.hCrown;
   ({ I: I_HINGE, K: K_GRAV } = treeMass({ H, mTrunk: M_TRUNK, mCrown: M_CROWN, hCrown: H_CROWN }));   // [kg·m²], [1/s²]
   THETA_IMPACT = SP.thetaImpact * DEG;                      // contato com o solo (estipe fino desce um pouco além de 90°)
 }
@@ -90,13 +101,13 @@ const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0xb9c9d6, 0.0085);
 
 const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.05, 4000);
-camera.position.set(17, 7, 20);
+camera.position.set(17 * H_SCALE, 7 * H_SCALE, 20 * H_SCALE);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(2.5, 3, 5);
 controls.enableDamping = true;
 controls.maxPolarAngle = Math.PI * 0.49;
 controls.minDistance = 0.6;
-controls.maxDistance = 120;
+controls.maxDistance = 120 * Math.max(1, H_SCALE);
 
 // Céu atmosférico (modelo de Preetham) + direção do sol
 const SUN_DIR = new THREE.Vector3(-0.55, 0.62, 0.56).normalize();
@@ -142,7 +153,7 @@ function addWind(mat, amp) {
    5. TERRENO (relevo sutil fora da área de trabalho, que é plana)
    ========================================================================= */
 function workDist(x, z) {                 // distância até o retângulo de trabalho
-  const dx = Math.max(-5 - x, 0, x - 11), dz = Math.max(-12 - z, 0, z - 16);
+  const dx = Math.max(-5 - x, 0, x - (ANCHOR.x + 3)), dz = Math.max(-12 - z, 0, z - A2.z);   // padrão: x até 11, z até 16
   return Math.hypot(dx, dz);
 }
 function terrainH(x, z) {
@@ -160,7 +171,7 @@ function terrainH(x, z) {
     pos.setXYZ(i, x, terrainH(x, z), z);
     // área de trabalho pisoteada/terra exposta (toco, estaca e faixa de queda)
     const dirt = 1 - sstep(0.5, 4.5, workDist(x, z) + fbm(x * 0.4, z * 0.4) * 3 - 1.5);
-    const near = Math.max(1 - sstep(0.6, 2.8, Math.hypot(x, z)), 1 - sstep(0.4, 1.8, Math.hypot(x - 8, z)));
+    const near = Math.max(1 - sstep(0.6, 2.8, Math.hypot(x, z)), 1 - sstep(0.4, 1.8, Math.hypot(x - ANCHOR.x, z)));
     c.copy(cGrass).lerp(cGrass2, fbm(x * 0.08, z * 0.08)).lerp(cDirt, Math.max(dirt * 0.4, near));
     col.set([c.r, c.g, c.b], i * 3);
   }
@@ -188,7 +199,7 @@ function terrainH(x, z) {
     const r = Math.sqrt(rand()) * 75, a = rand() * Math.PI * 2;
     const x = 3 + Math.cos(a) * r, z = 5 + Math.sin(a) * r;
     if (workDist(x, z) < 0.5 && rand() > 0.12) continue;                // pouca vegetação na área limpa
-    if (Math.hypot(x, z) < 0.9 || Math.hypot(x - 8, z) < 0.6) continue;
+    if (Math.hypot(x, z) < 0.9 || Math.hypot(x - ANCHOR.x, z) < 0.6) continue;
     p.set(x, terrainH(x, z) - 0.02, z);
     q.setFromEuler(new THREE.Euler(0, rand() * Math.PI, 0));
     const sc = rr(0.6, 1.5); s.set(sc, sc * rr(0.7, 1.4), sc);
@@ -406,18 +417,20 @@ function buildSpecies(key) {
     }
   }
   for (let i = 0; i < 13; i++) {
-    let y = 4.6 + (i / 12) * 6.6 + rr(-0.3, 0.3);
+    let y = (4.6 + (i / 12) * 6.6 + rr(-0.3, 0.3)) * H_SCALE;   // galhos entre 38 % e 93 % de H
     if (Math.abs(y - R_TIE) < 0.45) y += 0.9;                  // libera a região da amarração
     let az = i * 2.399 + rr(-0.3, 0.3);
     // evita galhos na direção da corda (+X) perto da amarração
     if (Math.abs(y - R_TIE) < 1.6 && Math.cos(az) > 0.75) az += 1.2;
-    const el = rr(48, 72) * DEG * (1 - (y - 4.6) / 14);
+    const yr = y / H_SCALE;                                   // altura equivalente na árvore de 12 m
+    const el = rr(48, 72) * DEG * (1 - (yr - 4.6) / 14);
     const dir = new THREE.Vector3(Math.sin(az) * Math.sin(el), Math.cos(el), Math.cos(az) * Math.sin(el)).normalize();
     const rTrunk = R_BASE + (R_TOP - R_BASE) * (y / H);
     const start = new THREE.Vector3(Math.sin(az) * rTrunk * 0.6, y, Math.cos(az) * rTrunk * 0.6);
-    addBranch(start, dir, rr(2.0, 3.3) * (1 - (y - 4.6) / 16), rr(0.08, 0.12) * (1 - (y - 4.6) / 14), 0);
+    addBranch(start, dir, rr(2.0, 3.3) * (1 - (yr - 4.6) / 16) * H_SCALE, rr(0.08, 0.12) * (1 - (yr - 4.6) / 14) * Math.sqrt(H_SCALE), 0);
   }
-  leafSpots.push({ p: new THREE.Vector3(0, 11.9, 0), r: 1.2 }, { p: new THREE.Vector3(0, 10.8, 0), r: 1.3 });
+  leafSpots.push({ p: new THREE.Vector3(0, 11.9 * H_SCALE, 0), r: 1.2 }, { p: new THREE.Vector3(0, 10.8 * H_SCALE, 0), r: 1.3 });
+  if (H_SCALE !== 1) leafSpots.forEach(s => { s.r *= H_SCALE; });   // cachos de folhas acompanham a copa
   {
     const per = IS_MOBILE ? 26 : 44;
     const N = leafSpots.length * per;
@@ -670,14 +683,14 @@ function splinters() {
 function impactDust(strength) {
   const n = Math.floor((IS_MOBILE ? 380 : 700) * strength);
   for (let i = 0; i < n; i++) {
-    const z = rr(0.6, SP.crownReach), wide = z > SP.crownFrom ? SP.crownWide : 0.8;
+    const z = rr(0.6, SC.crownReach), wide = z > SC.crownFrom ? SC.crownWide : 0.8;
     const x = rr(-wide, wide);
     emit({ pos: V(x, GROUND + rr(0, 0.3), z), vel: V(x * rr(0.3, 1.2) + rr(-0.8, 0.8), rr(0.4, 2.6) * strength, rr(-0.8, 1.4)),
       max: rr(2.2, 4.5), size: rr(0.6, 1.6), grow: 1.8, color: [0.66 + rr(-0.05, 0.05), 0.58, 0.47], a0: rr(0.25, 0.5),
       g: -0.15, drag: 1.4 });
   }
   for (let i = 0; i < (IS_MOBILE ? 140 : 260) * strength; i++) {                 // folhas e gravetos
-    emit({ pos: V(rr(-1, 1) * SP.crownWide, GROUND + rr(0.2, 2), rr(SP.crownFrom, SP.crownReach)), vel: V(rr(-2, 2), rr(1.5, 4.5) * strength, rr(-1.5, 2)),
+    emit({ pos: V(rr(-1, 1) * SC.crownWide, GROUND + rr(0.2, 2), rr(SC.crownFrom, SC.crownReach)), vel: V(rr(-2, 2), rr(1.5, 4.5) * strength, rr(-1.5, 2)),
       max: rr(2.5, 4.5), size: rr(0.06, 0.12), color: rand() < 0.7 ? [0.3, 0.48, 0.18] : [0.55, 0.42, 0.2], g: 2.2, drag: 1.6, flutter: 6 });
   }
 }
@@ -749,12 +762,12 @@ const ropeGlow = new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(0, 0
 ropeGlow.renderOrder = 22; xray.add(ropeGlow);
 const tieMark = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), glow(0x46d39a)); tieMark.renderOrder = 22; xray.add(tieMark);
 const ancMark = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), glow(0xff4d3d)); ancMark.position.copy(ANCHOR); ancMark.renderOrder = 22; xray.add(ancMark);
-const lblTie = xLabel('Amarração (2/3 H)', 'lbl3d green big', xray, V());
+const lblTie = xLabel(`Amarração (${tieText(SITE)})`, 'lbl3d green big', xray, V());
 xLabel('Ponto Fixo no Solo', 'lbl3d red big', xray, ANCHOR.clone().add(V(0.3, 0.8, -0.4)));
 xLabel('Base / Entalhe de Corte', 'lbl3d amber big', xray, V(-0.9, 0.9, 0.9));
 xLabel('Direção da Queda (90°)', 'lbl3d amber big', xray, V(0, GY + 0.1, 13.5));
-xLabel('Linha de base = 8,00 m', 'dim', xray, V(4, GY + 0.05, -0.6));
-const lblRope = xLabel('L = 11,314 m', 'dim', xray, V());
+xLabel(`Linha de base = ${fmt(ANCHOR.x)} m`, 'dim', xray, V(ANCHOR.x / 2, GY + 0.05, -0.6));
+const lblRope = xLabel(`L = ${fmt(L_ROPE, 3)} m`, 'dim', xray, V());
 const lblTheta = xLabel('θ = 0°', 'dim', xray, V(0, 3.6, 0.4));
 
 function setXray(on) {
@@ -855,7 +868,7 @@ const fallZone = new THREE.Group(); pullX.add(fallZone);
 const lblZone = xLabel('', 'lbl3d red', pullX, V());
 function updateFallZone() {
   fallZone.clear();
-  const w = SP.crownWide, z1 = SP.crownReach, mat = glow(0xff4d3d, 0.75);
+  const w = SC.crownWide, z1 = SC.crownReach, mat = glow(0xff4d3d, 0.75);
   const pts = [V(-w, 0, 0), V(w, 0, 0), V(w, 0, z1), V(-w, 0, z1), V(-w, 0, 0)];
   for (let i = 0; i < 4; i++) {
     const a = pts[i], b = pts[i + 1], len = a.distanceTo(b);
@@ -868,7 +881,7 @@ function updateFallZone() {
   lblZone.element.textContent = `Zona de queda (copa até ≈ ${fmt(z1, 1)} m)`;
 }
 const a2Mark = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), glow(0xffb238)); a2Mark.position.copy(A2); a2Mark.renderOrder = 22; pullX.add(a2Mark);
-const lblA2 = xLabel('Ancoragem de tração (16 m)', 'lbl3d amber', pullX, A2.clone().add(V(0.4, 0.8, 0.3)));
+const lblA2 = xLabel(`Ancoragem de tração (${fmt(A2.z, 1)} m)`, 'lbl3d amber', pullX, A2.clone().add(V(0.4, 0.8, 0.3)));
 const lblPerson = xLabel('Pessoa puxa a 90° — fora da zona de queda', 'lbl3d', pullX, person.position.clone().add(V(0, 2.3, 0)));
 function xArrow(color) {
   const a = new THREE.ArrowHelper(V(1, 0, 0), V(), 1, color, 0.35, 0.2);
@@ -1067,17 +1080,18 @@ xLabel('Obstáculo: galpão (atrás da árvore)', 'lbl3d red big', xray, V(SHED.
 /* =========================================================================
    11. CÂMERAS (presets, transições, seguir a amarração, tremor)
    ========================================================================= */
-const CAMS = {
+const CAMS = {                                       // pensados para 12 m; escalados com H abaixo
   copa:      { pos: V(4.5, 13.5, 5), tgt: V(0, 11.8, 0) },
   superior:  { pos: V(4, 34, 5.7),    tgt: V(4, 0, 5.5) },
   amarracao: { follow: true, off: V(3.2, 0.9, 2.6) },
   queda:     { pos: V(-14, 4.2, 0.5), tgt: V(0, 2.8, 4.8) },
   tracao:    { pos: V(-22, 5.2, 15.5), tgt: V(-2.5, 3.4, 5.5) }
 };
+for (const c of Object.values(CAMS)) if (c.pos) { c.pos.multiplyScalar(H_SCALE); c.tgt.multiplyScalar(H_SCALE); }
 /** Presets que dependem da espécie (enquadramento geral e close da base). */
 function updateSpeciesCams() {
-  CAMS.geral = { pos: V(...SP.geralCam.pos), tgt: V(...SP.geralCam.tgt) };
-  CAMS.base = { pos: V(...SP.baseCam.pos), tgt: V(...SP.baseCam.tgt) };
+  CAMS.geral = { pos: V(...SC.geralCam.pos), tgt: V(...SC.geralCam.tgt) };
+  CAMS.base = { pos: V(...SC.baseCam.pos), tgt: V(...SC.baseCam.tgt) };
 }
 updateSpeciesCams();
 let camTween = null, currentCam = 'geral', autoCam = true;
@@ -1133,8 +1147,8 @@ const buildStages = () => ({
     + (SIDE0 > 0.01 * DEG ? `Inclinação lateral de ${fmt(SIDE0 / DEG, 1)}° para −X: a corda guia trabalha esticada e segura o tronco de lado. ` : '')
     + (SIDE0 < -0.01 * DEG ? `Inclinação lateral de ${fmt(-SIDE0 / DEG, 1)}° para +X, rumo à estaca: a corda guia NÃO segura esse lado (corda só puxa). Deixe a dobradiça mais grossa do lado da inclinação ou mude a ancoragem. ` : '')
     + (IS_PALM
-    ? 'Gerivá com estipe de 12 m. Corda trançada amarrada a 2/3 da altura (8 m), abaixo da copa, e esticada até a estaca fixa a 8 m. As folhas balançam ao vento.'
-    : 'Corda trançada amarrada a 2/3 da altura (8 m) e esticada até a estaca fixa a 8 m da base. A copa balança ao vento.')],
+    ? `Gerivá com estipe de ${fmt(H, 1)} m. Corda trançada amarrada a ${tieText(SITE)} (${fmt(R_TIE, 1)} m), abaixo da copa, e esticada até a estaca fixa a ${fmt(ANCHOR.x, 1)} m. As folhas balançam ao vento.`
+    : `Corda trançada amarrada a ${tieText(SITE)} (${fmt(R_TIE, 1)} m) e esticada até a estaca fixa a ${fmt(ANCHOR.x, 1)} m da base. A copa balança ao vento.`)],
   notch: ['Entalhe direcional (boca de corte)', 'Cunha aberta na face +Z, exatamente a 90° da linha tronco–estaca, com ≈ 30% do diâmetro de profundidade.'],
   back:  ['Corte de abate (back cut)', 'Corte pelo lado oposto, ligeiramente acima do piso da boca, parando antes de atingir a dobradiça de madeira.'
     + (IS_PALM ? ' Atenção: o estipe da palmeira é fibroso (sem anéis) e forma uma dobradiça pouco resistente — a corda guia é essencial.' : '')],
@@ -1406,7 +1420,8 @@ $('slLean').oninput = e => {
 };
 $('tgPull').onchange = () => { setPlaying(false); resetSim(); STAGES = buildStages(); lastStageKey = ''; updatePullUI(); };
 UI = buildSidebar({ readout: document.getElementById('readout'),
-  onRope: r => { ropeSpec = r; setPlaying(false); resetSim(); updatePullUI(); } });
+  onRope: r => { ropeSpec = r; setPlaying(false); resetSim(); updatePullUI(); },
+  site: buildSitePanel({ site: SITE, L: L_ROPE, pullStake: A2.z, extra: () => ({ especie: curSpecies }) }) });
 initLayout();
 updatePullUI();
 
@@ -1414,8 +1429,9 @@ updatePullUI();
 function updateTitle() {
   document.querySelector('#title h1').textContent = IS_PALM
     ? 'Derrubada direcionada — gerivá (Syagrus romanzoffiana)' : 'Derrubada direcionada — simulação de campo';
-  document.querySelector('#title p').textContent = (IS_PALM ? 'Estipe H = 12 m' : 'H = 12 m')
-    + ' · amarração a 2/3 H · estaca fixa a 8 m · corda inextensível L ≈ 11,31 m · queda a 90°';
+  document.querySelector('#title p').textContent = `${IS_PALM ? 'Estipe H' : 'H'} = ${fmt(H, 1)} m · DAP ${fmt(FIELD.dap * 100, 0)} cm`
+    + ` · amarração a ${tieText(SITE)} · estaca fixa a ${fmt(ANCHOR.x, 1)} m · corda inextensível L ≈ ${fmt(L_ROPE)} m · queda a 90°`;
+  document.getElementById('sitePanel')?.refresh({ tree: FIELD, K_I: K_GRAV * I_HINGE, speciesDap: TREE_SPECIES[curSpecies].dap });
   document.querySelectorAll('.spBtn').forEach(b => b.classList.toggle('active', b.dataset.sp === curSpecies));
 }
 function switchSpecies(key) {

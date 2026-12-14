@@ -67,7 +67,18 @@ table.chartTable th{font-family:inherit;color:var(--viz-muted);font-weight:600}
 /* Telas pequenas: a coluna volta ao fluxo do HUD e só ficam as leituras essenciais */
 @media (max-width:700px), (max-height:500px){
   #side{display:contents}
-  #pullPanel,#chartPanel,#ropePanel{display:none}
+  #pullPanel,#chartPanel,#ropePanel,#sitePanel{display:none}
   #title{max-height:none}
   details.panel > summary{display:none}
 }
+
+/* Painel "Árvore e locação" */
+.siteForm{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;margin-bottom:8px}
+.siteIn{display:flex;align-items:center;gap:4px;font-size:12px;color:#cfd7e3}
+.siteIn span{flex:1;white-space:nowrap}
+.siteIn input{width:56px;background:#1d2431;color:var(--viz-text);border:1px solid #33405a;border-radius:6px;padding:3px 5px;font-size:12px;font-variant-numeric:tabular-nums}
+.siteIn i{font-style:normal;color:var(--viz-muted);font-size:11px;width:18px}
+.siteBtns{display:flex;gap:6px;margin-bottom:8px}
+.siteBtns button{flex:1;background:#1d2431;color:var(--viz-text);border:1px solid #33405a;border-radius:6px;padding:5px 8px;font-size:12px;cursor:pointer}
+.siteBtns button:first-child{background:#2b5fd9;border-color:#2b5fd9}
+.siteBtns button:hover{filter:brightness(1.15)}

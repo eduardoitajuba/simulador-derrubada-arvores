@@ -3,7 +3,7 @@ import { DEG } from '../core/constants.js';
 import { fmt } from '../core/math.js';
 import { ROPES, safety, FS_GOOD, FS_MIN } from '../core/ropes.js';
 
-const el = (tag, attrs = {}, html = '') => { const e = document.createElement(tag); Object.assign(e, attrs); if (html) e.innerHTML = html; return e; };
+export const el = (tag, attrs = {}, html = '') => { const e = document.createElement(tag); Object.assign(e, attrs); if (html) e.innerHTML = html; return e; };
 const STATUS_TXT = { ok: '✓ folga boa', atencao: '⚠ atenção', perigo: '✗ insuficiente', 'sem-carga': '—' };
 
 /**
@@ -23,7 +23,7 @@ export function initLayout() {
 }
 
 /** Painel recolhível com título e um resumo de uma linha no cabeçalho. */
-function section(id, title, open) {
+export function section(id, title, open) {
   const d = el('details', { id, className: 'panel', open });
   d.append(el('summary', {}, `<span>${title}</span><span class="sum"></span>`));
   return d;
@@ -33,9 +33,10 @@ function section(id, title, open) {
  * Monta a coluna lateral dentro do #hud: [leituras] [previsão da tração] [gráfico] [cordas] [teoria].
  * readout/theory: painéis existentes (<details>) que passam para a coluna.
  */
-export function buildSidebar({ readout, theory = null, onRope }) {
+export function buildSidebar({ readout, theory = null, onRope, site = null }) {
   const side = el('div', { id: 'side' });
   readout.parentNode.insertBefore(side, readout);
+  if (site) side.append(site);
   const pull = section('pullPanel', 'Previsão da tração', true);
   const chart = section('chartPanel', 'Tração ao longo da queda', true);
   const rope = section('ropePanel', 'Segurança das cordas', false);

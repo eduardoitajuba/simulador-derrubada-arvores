@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { DEG, H, R_TIE, ANCHOR, L_ROPE, A2 } from '../core/constants.js';
+import { DEG, H, R_TIE, ANCHOR, L_ROPE, A2, SITE, H_SCALE } from '../core/constants.js';
+import { tieText } from '../core/site.js';
+import { treeFromField, SPECIES } from '../core/tree.js';
+import { buildSitePanel } from '../ui/sitePanel.js';
 import { fmt, clamp01, smooth, sstep } from '../core/math.js';
 import { pullCalc, ropeLength, pullCurve, pullPreview as corePullPreview } from '../core/pull.js';
 import { guideTension } from '../core/guide.js';
@@ -12,9 +15,11 @@ import { treeMass, pullRamp, simulateFall, sampleFall, timeForTheta } from '../c
 /* =========================================================================
    1. PARÂMETROS GEOMÉTRICOS (fonte única da verdade)
    ========================================================================= */
-// H, R_TIE, ANCHOR, L_ROPE, A2 e DEG vêm de src/core/constants.js
-const R_BASE   = 0.38;                     // raio do tronco na base [m]
-const R_TOP    = 0.12;                     // raio do tronco no topo [m]
+// H, R_TIE, ANCHOR, L_ROPE, A2 e DEG vêm de src/core/constants.js (locação no endereço da página)
+const FIELD = treeFromField('arvore', SITE);       // massas e raios a partir do DAP (src/core/tree.js)
+const R_BASE   = FIELD.rBase;                       // raio do tronco na base [m] (padrão 0,38)
+const R_TOP    = FIELD.rTop;                        // raio do tronco no topo [m]
+const TIE_TXT  = tieText(SITE);                     // "2/3 H" ou a fração em %
 
 /* Linha do tempo da animação automática [s] */
 const T = {
@@ -50,10 +55,10 @@ container.appendChild(labelRenderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0e1116);
-scene.fog = new THREE.Fog(0x0e1116, 45, 90);
+scene.fog = new THREE.Fog(0x0e1116, 45 * Math.max(1, H_SCALE), 90 * Math.max(1, H_SCALE));
 
 const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.05, 300);
-camera.position.set(17, 13, 20);
+camera.position.set(17 * H_SCALE, 13 * H_SCALE, 20 * H_SCALE);
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(2, 4, 4);
@@ -121,18 +126,19 @@ const dimLabels = [], vecLabels = [];                       // rótulos de cada 
 /* =========================================================================
    4. SOLO: GRID TÉCNICO, EIXOS E MARCAÇÕES MÉTRICAS
    ========================================================================= */
+const WS = Math.ceil(Math.max(1, H_SCALE));        // árvores altas: solo e grid maiores (múltiplo inteiro, mantém o passo)
 const ground = new THREE.Mesh(
-  new THREE.PlaneGeometry(60, 60),
+  new THREE.PlaneGeometry(60 * WS, 60 * WS),
   new THREE.MeshStandardMaterial({ color: 0x151a22, roughness: 1 })
 );
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
 scene.add(ground);
 
-const gridMinor = new THREE.GridHelper(40, 80, 0x1f2633, 0x1f2633); // 0,5 m
+const gridMinor = new THREE.GridHelper(40 * WS, 80 * WS, 0x1f2633, 0x1f2633); // 0,5 m
 gridMinor.position.y = 0.002;
 scene.add(gridMinor);
-const gridMajor = new THREE.GridHelper(40, 20, 0x34405a, 0x2b3446); // 2 m
+const gridMajor = new THREE.GridHelper(40 * WS, 20 * WS, 0x34405a, 0x2b3446); // 2 m
 gridMajor.position.y = 0.004;
 scene.add(gridMajor);
 
@@ -219,6 +225,7 @@ const crownMat = new THREE.MeshStandardMaterial({
 const crownWireMat = new THREE.MeshBasicMaterial({ color: 0x6fe08c, wireframe: true, transparent: true, opacity: 0.18 });
 const crown = new THREE.Group();
 [[0, 7.6, 0, 2.6], [0, 9.6, 0, 2.2], [0, 11.2, 0, 1.4]].forEach(([x, y, z, r]) => {
+  y *= H_SCALE; r *= H_SCALE;                        // copa acompanha a altura da árvore
   const geo = new THREE.IcosahedronGeometry(r, 1);
   const m = new THREE.Mesh(geo, crownMat);
   m.position.set(x, y, z);
@@ -247,7 +254,7 @@ const tieMarker = new THREE.Mesh(
 );
 tieMarker.position.set(0, R_TIE, 0);
 treePivot.add(tieMarker);
-makeLabel('Amarração (2/3 H)', 'lbl3d green big', treePivot, new THREE.Vector3(-0.4, R_TIE + 0.55, 0));
+makeLabel(`Amarração (${TIE_TXT})`, 'lbl3d green big', treePivot, new THREE.Vector3(-0.4, R_TIE + 0.55, 0));
 
 /* --- Entalhe direcional (notch) voltado para +Z ---
    Perfil em cunha no plano (z, y): corte inferior horizontal em y = 0,30 e
@@ -384,26 +391,26 @@ function addDimLabel(text, parent, pos) {
   dimLabels.push(l);
   return l;
 }
-// Cota da linha de base: 8,00 m
-dimGroup.add(solidLine([new THREE.Vector3(0, 0.03, -1.3), new THREE.Vector3(8, 0.03, -1.3)], 0xffe2b0, 0.8));
+// Cota da linha de base (base -> estaca guia)
+dimGroup.add(solidLine([new THREE.Vector3(0, 0.03, -1.3), new THREE.Vector3(ANCHOR.x, 0.03, -1.3)], 0xffe2b0, 0.8));
 dimGroup.add(solidLine([new THREE.Vector3(0, 0.03, -1.0), new THREE.Vector3(0, 0.03, -1.6)], 0xffe2b0, 0.8));
-dimGroup.add(solidLine([new THREE.Vector3(8, 0.03, -1.0), new THREE.Vector3(8, 0.03, -1.6)], 0xffe2b0, 0.8));
-addDimLabel('Linha de base = 8,00 m', dimGroup, new THREE.Vector3(4, 0.05, -1.3));
+dimGroup.add(solidLine([new THREE.Vector3(ANCHOR.x, 0.03, -1.0), new THREE.Vector3(ANCHOR.x, 0.03, -1.6)], 0xffe2b0, 0.8));
+addDimLabel(`Linha de base = ${fmt(ANCHOR.x)} m`, dimGroup, new THREE.Vector3(ANCHOR.x / 2, 0.05, -1.3));
 
-// Cotas que acompanham a árvore (8 m de amarração e H = 12 m) — filhas de um grupo pivotado
+// Cotas que acompanham a árvore (amarração e altura H) — filhas de um grupo pivotado
 const treeDims = new THREE.Group();
 treePivot.add(treeDims);
 const dx = -1.0;
 treeDims.add(solidLine([new THREE.Vector3(dx, 0, 0), new THREE.Vector3(dx, R_TIE, 0)], 0xffe2b0, 0.8));
 treeDims.add(solidLine([new THREE.Vector3(dx - 0.25, R_TIE, 0), new THREE.Vector3(dx + 0.25, R_TIE, 0)], 0xffe2b0, 0.8));
 treeDims.add(solidLine([new THREE.Vector3(dx - 0.25, 0, 0), new THREE.Vector3(dx + 0.25, 0, 0)], 0xffe2b0, 0.8));
-addDimLabel('8,00 m (2/3 H)', treeDims, new THREE.Vector3(dx - 0.2, R_TIE / 2, 0));
+addDimLabel(`${fmt(R_TIE)} m (${TIE_TXT})`, treeDims, new THREE.Vector3(dx - 0.2, R_TIE / 2, 0));
 const dx2 = -1.9;
 treeDims.add(solidLine([new THREE.Vector3(dx2, 0, 0), new THREE.Vector3(dx2, H, 0)], 0xffe2b0, 0.5));
 treeDims.add(solidLine([new THREE.Vector3(dx2 - 0.25, H, 0), new THREE.Vector3(dx2 + 0.25, H, 0)], 0xffe2b0, 0.5));
-addDimLabel('H = 12,00 m', treeDims, new THREE.Vector3(dx2 - 0.2, H * 0.78, 0));
+addDimLabel(`H = ${fmt(H)} m`, treeDims, new THREE.Vector3(dx2 - 0.2, H * 0.78, 0));
 // Comprimento da corda (posição atualizada a cada quadro)
-const ropeDimLabel = addDimLabel('L = 11,31 m', dimGroup, new THREE.Vector3());
+const ropeDimLabel = addDimLabel(`L = ${fmt(L_ROPE)} m`, dimGroup, new THREE.Vector3());
 // Ângulo de queda θ (arco no plano YZ junto à base)
 const thetaArcGeo = new THREE.BufferGeometry();
 const thetaArc = new THREE.Line(thetaArcGeo, new THREE.LineBasicMaterial({ color: 0x38c6ff }));
@@ -432,13 +439,13 @@ vecLabels.push(lblT, lblV, lblG);
 const PERSON_DX = 10;
 const HAND_Y = 1.15;
 // Inclinação inicial para trás (−Z), contra as duas cordas — controle θ₀.
-// Mesma árvore do modo realista (tronco 650 kg, copa 280 kg a 9,5 m): inércia I e K = g·Σ m·h / I
+// Mesma árvore do modo realista (massas pelo DAP; padrão ≈ tronco 650 kg, copa 280 kg a 9,5 m): I e K = g·Σ m·h / I
 let LEAN = 2 * DEG;
-const TREE = treeMass({ H, mTrunk: 650, mCrown: 280, hCrown: 9.5 });
+const TREE = treeMass({ H, mTrunk: FIELD.mTrunk, mCrown: FIELD.mCrown, hCrown: FIELD.hCrown });
 const K_I = TREE.K * TREE.I;                // g·Σ m·h [N·m]: torque do peso = K_I·sen θ
 const tauBack = () => K_I * Math.sin(LEAN);
 // Inclinação lateral φ₀: orientação da árvore = Rx(θ)·Rz(φ) (φ > 0 = para −X).
-// Para −X a corda guia fica esticada e segura: P_tronco anda no plano x = −8·sen φ₀ (queda paralela a +Z).
+// Para −X a corda guia fica esticada e segura: P_tronco anda no plano x = −R_TIE·sen φ₀ (queda paralela a +Z).
 // Para +X (rumo à estaca) a corda só puxa, não empurra: fica frouxa e φ cresce — a queda desvia.
 let SIDE0 = 0;
 const sideDir = () => SIDE0 > 0.01 * DEG ? '−X' : SIDE0 < -0.01 * DEG ? '+X' : '';
@@ -448,7 +455,7 @@ const PULL_T0 = T.fallStart;                // a pessoa começa a puxar quando o
 let pullF = 300, pullAlphaDeg = 6;
 const pullOn = () => document.getElementById('tgPull').checked;
 const PULL_DESC = [
-  ' Corda de tração (laranja) amarrada também a 8 m e ancorada a 16 m na direção da queda, fora do alcance da copa.',
+  ` Corda de tração (laranja) amarrada também a ${fmt(R_TIE, 1)} m e ancorada a ${fmt(A2.z, 1)} m na direção da queda, fora do alcance da copa.`,
   ' Ao final do corte, a pessoa puxa o meio da corda de tração de lado (−X): com α pequeno a tração é multiplicada. A corda estica sob carga, então α já aumenta ao puxar e o ganho real fica abaixo de 1/(2·sen α₀).',
   ' Arranque: T = F / (2·sen α) puxa P_tronco para +Z. A árvore começa a andar assim que o torque da tração vence o do peso — antes de a pessoa chegar à força toda. Com a inclinação, D diminui, α cresce, a corda afrouxa e a gravidade assume.'
 ];
@@ -460,12 +467,12 @@ const pull3Mat = new THREE.MeshStandardMaterial({ color: 0x38c6ff, roughness: 0.
 // estaca de tração
 const a2Stake = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1, 12),
   new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: 0.7, roughness: 0.4 }));
-placeCylinderBetween(a2Stake, new THREE.Vector3(0, -0.6, 15.6), A2.clone().add(new THREE.Vector3(0, 0.25, 0)));
+placeCylinderBetween(a2Stake, new THREE.Vector3(0, -0.6, A2.z - 0.4), A2.clone().add(new THREE.Vector3(0, 0.25, 0)));
 pullGroup.add(a2Stake);
 const a2Pad = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.04, 32),
   new THREE.MeshStandardMaterial({ color: 0xffb238, emissive: 0x4a3000 }));
 a2Pad.position.copy(A2); pullGroup.add(a2Pad);
-pullLabels.push(makeLabel('Estaca de tração (16 m)', 'lbl3d amber', pullGroup, A2.clone().add(new THREE.Vector3(0.5, 0.9, 0.4))));
+pullLabels.push(makeLabel(`Estaca de tração (${fmt(A2.z, 1)} m)`, 'lbl3d amber', pullGroup, A2.clone().add(new THREE.Vector3(0.5, 0.9, 0.4))));
 // cordas: 2 segmentos da corda de tração (P–M e M–A2) e a corda de puxar (M–mãos)
 const seg = (mat, r) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1, 8), mat); pullGroup.add(m); return m; };
 const rope2a = seg(pullMat, 0.03), rope2b = seg(pullMat, 0.03);
@@ -656,13 +663,18 @@ function updatePull(t, theta) {
 /* =========================================================================
    11. CÂMERA: PRESETS E TRANSIÇÕES SUAVES
    ========================================================================= */
-const CAMS = {
+const CAMS_12 = {
   iso:    { pos: new THREE.Vector3(17, 13, 20),     tgt: new THREE.Vector3(2.5, 3.5, 4.5) },
   pull:   { pos: new THREE.Vector3(-21, 14, 25),    tgt: new THREE.Vector3(-3.5, 0.6, 8) },
   top:    { pos: new THREE.Vector3(1, 36, 7.6),     tgt: new THREE.Vector3(1, 0, 7.5) },
   side:   { pos: new THREE.Vector3(-30, 6, 6),      tgt: new THREE.Vector3(0, 4, 6) },
   detail: { pos: new THREE.Vector3(2.4, 1.7, 2.9),  tgt: new THREE.Vector3(0, 0.5, 0) }
 };
+// Enquadramentos pensados para a árvore de 12 m: escalam com H (o close do corte, com o raio do tronco)
+const CAMS = Object.fromEntries(Object.entries(CAMS_12).map(([k, c]) => {
+  const f = k === 'detail' ? R_BASE / 0.38 : H_SCALE;
+  return [k, { pos: c.pos.clone().multiplyScalar(f), tgt: c.tgt.clone().multiplyScalar(f) }];
+}));
 let camTween = null;  // { fromPos, fromTgt, toPos, toTgt, t, dur }
 let currentCam = 'iso';
 
@@ -699,7 +711,7 @@ let autoCam = true;    // câmera cinematográfica automática
 
 const STAGES = [
   { name: 'Etapa 1 — Preparação',
-    desc: 'Amarração fixada a 2/3 da altura (8 m). A corda vai até o ponto fixo no solo em (8, 0, 0). A direção de queda (+Z) forma 90° com a linha de base vermelha.' },
+    desc: `Amarração fixada a ${TIE_TXT} (${fmt(R_TIE, 1)} m). A corda vai até o ponto fixo no solo em (${fmt(ANCHOR.x, 1)}; 0; 0). A direção de queda (+Z) forma 90° com a linha de base vermelha.` },
   { name: 'Etapa 2 — Corte na base',
     desc: 'Entalhe direcional (notch) aberto na face +Z, profundidade ≈ 1/3 do diâmetro. Em seguida, o corte de abate (back cut) entra por −Z, levemente acima do entalhe, preservando a dobradiça.' },
   { name: 'Etapa 3 — Tombamento',
@@ -958,8 +970,16 @@ document.getElementById('slA').addEventListener('input', e => { pullAlphaDeg = +
 document.getElementById('slSide').addEventListener('input', e => { SIDE0 = -(+e.target.value) * DEG; lastStage = -1; updatePullUI(); });
 document.getElementById('slLean').addEventListener('input', e => { LEAN = +e.target.value * DEG; lastStage = -1; updatePullUI(); });
 document.getElementById('tgPull').addEventListener('change', () => { lastStage = -1; updatePullUI(); });
+// Textos da locação (o HTML traz os valores padrão)
+document.getElementById('siteLine').textContent = `H = ${fmt(H, 1)} m · amarração a ${TIE_TXT} (${fmt(R_TIE, 1)} m) · `
+  + `ancoragem fixa em (${fmt(ANCHOR.x, 1)}; 0; 0) · corda inextensível L ≈ ${fmt(L_ROPE)} m`;
+document.getElementById('rAnchor').textContent = `${fmt(ANCHOR.x)} · 0,00 · 0,00`;
+document.getElementById('rLtheoK').textContent = `L teórico √(${fmt(R_TIE, 1)}² + ${fmt(ANCHOR.x, 1)}²)`;
+document.getElementById('rLtheo').textContent = `${fmt(L_ROPE, 3)} m`;
 UI = buildSidebar({ readout: document.getElementById('readout'), theory: document.getElementById('theory'),
-  onRope: r => { ropeSpec = r; updatePullUI(); } });
+  onRope: r => { ropeSpec = r; updatePullUI(); },
+  site: buildSitePanel({ site: SITE, L: L_ROPE, pullStake: A2.z }) });
+document.getElementById('sitePanel').refresh({ tree: FIELD, K_I, speciesDap: SPECIES.arvore.dap });
 initLayout();
 updatePullUI();
 document.getElementById('tgCrown').addEventListener('change', e => { crown.visible = e.target.checked; });

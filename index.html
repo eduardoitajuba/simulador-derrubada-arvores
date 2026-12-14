@@ -14,6 +14,7 @@
 
   GEOMETRIA (unidades em metros, sistema Y para cima):
     - Dobradiça de corte (hinge) na origem O = (0,0,0), eixo de rotação = eixo X.
+    - Valores padrão (a locação pode mudar pelo painel "Árvore e locação" / endereço ?H=&tie=&guia=&dap=):
     - Altura da árvore H = 12 m.
     - Amarração na árvore P_tronco a 2/3 H  ->  r = 8 m da dobradiça.
     - Ancoragem fixa no solo P_solo = (8, 0, 0).
@@ -47,7 +48,7 @@
 <!-- Título + descrição da etapa -->
 <div id="title" class="panel">
   <h1>Derrubada direcionada com corda guia fixa</h1>
-  <p>H = 12 m · amarração a 2/3 H (8 m) · ancoragem fixa em (8, 0, 0) · corda inextensível L = √128 ≈ 11,31 m</p>
+  <p id="siteLine">H = 12 m · amarração a 2/3 H (8 m) · ancoragem fixa em (8, 0, 0) · corda inextensível L = √128 ≈ 11,31 m</p>
   <div id="stageBox">
     <div id="stageName">Etapa 1 — Preparação</div>
     <div id="stageDesc"></div>
@@ -60,9 +61,9 @@
   <table>
     <tr class="core"><td>Ângulo de queda θ</td><td id="rTheta">0,0°</td></tr>
     <tr><td>P<sub>tronco</sub> (x, y, z)</td><td id="rP">0,00 · 8,00 · 0,00</td></tr>
-    <tr><td>P<sub>solo</sub> (x, y, z)</td><td>8,00 · 0,00 · 0,00</td></tr>
+    <tr><td>P<sub>solo</sub> (x, y, z)</td><td id="rAnchor">8,00 · 0,00 · 0,00</td></tr>
     <tr class="core"><td>|P<sub>tronco</sub> − P<sub>solo</sub>|</td><td id="rL" class="ok">11,314 m</td></tr>
-    <tr><td>L teórico √(8²+8²)</td><td>11,314 m</td></tr>
+    <tr><td id="rLtheoK">L teórico √(8²+8²)</td><td id="rLtheo">11,314 m</td></tr>
     <tr class="core"><td>Desvio lateral (x)</td><td id="rX" class="ok">0,000 m</td></tr>
     <tr><td>Direção da queda (planta)</td><td id="rDir">—</td></tr>
     <tr><td>Inclinação lateral φ₀</td><td id="rSide">0°</td></tr>
@@ -77,11 +78,12 @@
 <!-- Explicação matemática -->
 <details id="theory" class="panel">
   <summary><span>Por que 90°?</span><span class="sum">x = 0 ⇒ 90°</span></summary>
-  O ponto de amarração obedece a duas restrições:<br>
-  <code>|P − O| = 8</code> (dobradiça)<br>
-  <code>|P − P<sub>solo</sub>| = √128</code> (corda)<br>
+  Com a amarração a <i>r</i> da dobradiça e a estaca a <i>d</i> da base,
+  a corda mede <code>L² = r² + d²</code> e o ponto de amarração obedece a duas restrições:<br>
+  <code>|P − O| = r</code> (dobradiça)<br>
+  <code>|P − P<sub>solo</sub>| = L</code> (corda)<br>
   Subtraindo as equações das esferas:<br>
-  <code>(x−8)² − x² = 64 ⇒ x = 0</code><br>
+  <code>(x−d)² − x² = L² − r² = d² ⇒ x = 0</code><br>
   A interseção é um <b>círculo no plano x = 0</b>, perpendicular à linha de base.
   Por isso a corda tensionada "trilha" o tombamento a 90°: recuar (−X) exigiria
   esticar a corda, e o entalhe voltado a +Z define o sentido.
