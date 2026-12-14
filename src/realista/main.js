@@ -97,8 +97,11 @@ labelRenderer.setSize(innerWidth, innerHeight);
 Object.assign(labelRenderer.domElement.style, { position: 'absolute', top: '0', pointerEvents: 'none' });
 container.appendChild(labelRenderer.domElement);
 
+// Árvores mais altas que 12 m: sombra, neblina e mata ao fundo crescem junto (SS = 1 no padrão)
+const SS = Math.max(1, H_SCALE);
+
 const scene = new THREE.Scene();
-scene.fog = new THREE.FogExp2(0xb9c9d6, 0.0085);
+scene.fog = new THREE.FogExp2(0xb9c9d6, 0.0085 / SS);   // a câmera se afasta SS vezes: mesma neblina sobre a árvore
 
 const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.05, 4000);
 camera.position.set(17 * H_SCALE, 7 * H_SCALE, 20 * H_SCALE);
@@ -122,11 +125,12 @@ scene.add(sky);
 
 scene.add(new THREE.HemisphereLight(0xcfe2ff, 0x5c4a30, 1.1));
 const sun = new THREE.DirectionalLight(0xfff1dc, 3.2);
-sun.position.copy(SUN_DIR).multiplyScalar(40).add(new THREE.Vector3(3, 0, 5));
-sun.target.position.set(3, 0, 5);
+sun.target.position.set(3, 0, 5 * SS);                 // centro da área de sombra: acompanha a faixa de queda
+sun.position.copy(SUN_DIR).multiplyScalar(40 * SS).add(sun.target.position);
 sun.castShadow = true;
-sun.shadow.mapSize.setScalar(IS_MOBILE ? 1024 : 2048);
-Object.assign(sun.shadow.camera, { left: -17, right: 17, top: 17, bottom: -17, near: 1, far: 100 });
+sun.shadow.mapSize.setScalar((IS_MOBILE ? 1024 : 2048) * (SS > 1.5 && !IS_MOBILE ? 2 : 1));   // área maior: mais texels
+const SH = 17 * SS;                                     // meia-largura da área com sombra (padrão 17 m)
+Object.assign(sun.shadow.camera, { left: -SH, right: SH, top: SH, bottom: -SH, near: 1, far: 100 * SS });
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
@@ -220,10 +224,10 @@ function terrainH(x, z) {
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color();
   for (let i = 0; i < N; i++) {
     const a = rand() * Math.PI * 2, r = rr(46, 115), x = 3 + Math.cos(a) * r, z = 5 + Math.sin(a) * r, y = terrainH(x, z);
-    const h = rr(6, 14);
-    trunks.setMatrixAt(i, m.compose(new THREE.Vector3(x, y - 0.2, z), q, new THREE.Vector3(1, h * 0.7, 1)));
+    const h = rr(6, 14) * SS;                                   // mata do mesmo porte da árvore cortada
+    trunks.setMatrixAt(i, m.compose(new THREE.Vector3(x, y - 0.2, z), q, new THREE.Vector3(Math.sqrt(SS), h * 0.7, Math.sqrt(SS))));
     for (let k = 0; k < 2; k++) {
-      const s = rr(2.2, 4) * (1 - k * 0.3);
+      const s = rr(2.2, 4) * (1 - k * 0.3) * SS;
       q.setFromEuler(new THREE.Euler(0, rand() * 6, 0));
       crowns.setMatrixAt(i * 2 + k, m.compose(new THREE.Vector3(x + rr(-0.8, 0.8), y + h * (0.72 + k * 0.22), z + rr(-0.8, 0.8)), q,
         new THREE.Vector3(s, s * rr(0.8, 1.1), s)));
