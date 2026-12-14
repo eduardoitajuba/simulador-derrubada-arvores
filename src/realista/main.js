@@ -1146,7 +1146,7 @@ const buildStages = () => ({
   pull:  ['Tração lateral — alavanca de arranque', `Uma pessoa puxa pelo meio a corda de tração, a 90° dela. Com desvio α pequeno, T = F / (2·sen α) fica muitas vezes maior que a força da pessoa e vence a inclinação contrária de ${fmt(-BACKLEAN / DEG, 1)}°. A corda estica sob carga, então α já cresce ao puxar e o ganho real fica abaixo de 1/(2·sen α₀). A corda guia absorve só a componente lateral.`
     + ' Como a corda tem comprimento fixo, à medida que a árvore avança α aumenta e o ganho T/F cai.'],
   stuck: pullEnabled()
-    ? ['Força insuficiente', `O torque da tração não vence o peso da inclinação contrária (θ₀ = ${fmt(-BACKLEAN / DEG, 1)}°): conforme a árvore avança, α aumenta e a tração cai até equilibrar o peso. Aumente F, diminua α ou use cunhas no corte de abate — e use Replay. Não termine o corte: a árvore cairia para trás, sobre o galpão.`]
+    ? ['Força insuficiente', `O torque da tração não vence o peso da inclinação contrária (θ₀ = ${fmt(-BACKLEAN / DEG, 1)}°): conforme a árvore avança, α aumenta e a tração cai até equilibrar o peso. Aumente F ou diminua α — e use Replay. Não termine o corte: a árvore cairia para trás, sobre o galpão.`]
     : ['Sem tração: árvore apoiada para trás', `Com θ₀ = ${fmt(-BACKLEAN / DEG, 1)}° para trás, a gravidade puxa a árvore contra as cordas, na direção do galpão. A corda guia sozinha não a faz cair para a frente: ative a corda de tração.`],
   rest:  ['Impacto e acomodação', SIDE0 < -0.01 * DEG
     ? 'Contato com o solo. Sem a corda guia para segurar a inclinação para +X, a árvore desviou do alvo: a guia só controla o lado oposto à sua estaca.'
@@ -1180,7 +1180,7 @@ function stepSim(dt) {
   // --- Início da queda: estalo da dobradiça (rompe o equilíbrio instável) ---
   if (!S.dyn && S.t >= TL.fallStart) {
     S.dyn = true; S.tPull = S.t;
-    // sem corda de tração: pequena perturbação (cunha/peso da copa) rompe o equilíbrio
+    // sem corda de tração: pequena perturbação (estalo da dobradiça/peso da copa) rompe o equilíbrio
     if (!pullEnabled() && BACKLEAN === 0) { S.theta = 0.25 * DEG; S.omega = 0.9 * DEG; }
   }
   if (S.dyn && !S.falling && S.theta > 0.3 * DEG) { S.falling = true; S.tFallStart = S.t; }

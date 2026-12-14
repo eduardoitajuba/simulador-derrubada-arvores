@@ -860,7 +860,7 @@ function applyState(t) {
       + STAGES[stage].desc + (pullOn() ? PULL_DESC[stage] : '')
       + (stage === 2 && LEAN > 0 && pullOn() ? ' A corda de tração tem comprimento fixo: conforme a árvore avança, α aumenta e o ganho T/F diminui.' : '')
       + (stage === 2 && STOP !== null ? (pullOn()
-        ? ` FORÇA INSUFICIENTE: a árvore para em θ = ${fmt(STOP / DEG, 1)}°, onde o torque da tração (que cai com o aumento de α) se iguala ao do peso. Ela não tomba para a frente — se o corte for concluído, cairia para trás, sobre o galpão. Aumente F, diminua α ou use cunhas.`
+        ? ` FORÇA INSUFICIENTE: a árvore para em θ = ${fmt(STOP / DEG, 1)}°, onde o torque da tração (que cai com o aumento de α) se iguala ao do peso. Ela não tomba para a frente — se o corte for concluído, cairia para trás, sobre o galpão. Aumente F ou diminua α.`
         : ' Sem a corda de tração, a inclinação para trás vence: a árvore não tomba para a frente — cairia sobre o galpão.') : '');
     document.querySelectorAll('.stageBtn').forEach(b => b.classList.toggle('active', +b.dataset.stage === stage));
   }
