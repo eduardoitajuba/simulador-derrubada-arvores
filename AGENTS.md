@@ -23,3 +23,7 @@ corda guia até a estaca em (8, 0, 0), queda a 90° (+Z). Corda de tração late
   pode depender de CDN nem de assets externos; deve abrir offline e via `file://`.
 - A física compartilhada fica em `src/core/`; o que for de um modo só fica na pasta dele.
 - Ao mexer na física, confira os dois modos e os testes.
+- `src/didatico/main.js` e `src/realista/main.js` continuam grandes de propósito: dividi-los
+  exige trocar as globais mutáveis (`LEAN`, `S`, `time`, constantes da espécie) por um objeto
+  de estado. Só fazer isso se for mexer muito nas cenas, um modo por vez, conferindo no navegador.
+- `realista/random.js` precisa ser o primeiro consumidor de `rand()`: a ordem das chamadas define o cenário.
