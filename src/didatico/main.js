@@ -385,6 +385,63 @@ trajGroup.add(trail);
 makeLabel('Trajetória de P<sub>tronco</sub> · raio L constante', 'lbl3d green', trajGroup,
   new THREE.Vector3(0, R_TIE * Math.cos(55 * DEG) + 0.6, R_TIE * Math.sin(55 * DEG) + 0.6));
 
+/* =========================================================================
+   8b. SILHUETAS DA QUEDA (controle "Silhuetas", desligado ao abrir)
+   Cópias claras da árvore a 0°, 30°, 60° e 90°, cada uma com o instante em que a
+   queda simulada passa por ali, e o arco do topo com um ponto a cada 0,5 s.
+   Numa imagem parada se vê que a árvore começa devagar e acelera: os pontos se
+   afastam e o intervalo entre as silhuetas encurta. Atualizadas a cada nova
+   simulação (updateGhosts, chamada por computeFall).
+   ========================================================================= */
+const ghostGroup = new THREE.Group(); ghostGroup.visible = false; scene.add(ghostGroup);
+const GHOST_ANGLES = [0, 30, 60, 90];
+const GHOST_DT = 0.5;                                         // espaçamento dos pontos no arco [s]
+const ghostMat = new THREE.MeshBasicMaterial({ color: 0xcfe3ff, transparent: true, opacity: 0.09, depthWrite: false });
+const ghostWireMat = new THREE.MeshBasicMaterial({ color: 0xcfe3ff, wireframe: true, transparent: true, opacity: 0.16, depthWrite: false });
+const ghostTrunkGeo = new THREE.CylinderGeometry(R_TOP, R_BASE, H, 16, 1); ghostTrunkGeo.translate(0, H / 2, 0);
+const ghostCrownGeos = [[7.6, 2.6], [9.6, 2.2], [11.2, 1.4]].map(([y, r]) => {
+  const g = new THREE.IcosahedronGeometry(r * H_SCALE, 1); g.translate(0, y * H_SCALE, 0); return g;
+});
+const ghosts = GHOST_ANGLES.map(a => {
+  const g = new THREE.Group();
+  const trunkG = new THREE.Mesh(ghostTrunkGeo, ghostMat); trunkG.renderOrder = 3; g.add(trunkG);
+  ghostCrownGeos.forEach(geo => { const m = new THREE.Mesh(geo, ghostWireMat); m.renderOrder = 3; g.add(m); });
+  const lbl = makeLabel(`${a}°`, 'lbl3d', g, new THREE.Vector3(0, H + 0.9 * H_SCALE, 0));
+  ghostGroup.add(g);
+  return { a: a * DEG, g, lbl };
+});
+const topArc = new THREE.Line(new THREE.BufferGeometry(),
+  new THREE.LineDashedMaterial({ color: 0xcfe3ff, dashSize: 0.3, gapSize: 0.2, transparent: true, opacity: 0.55 }));
+ghostGroup.add(topArc);
+const topDots = new THREE.Points(new THREE.BufferGeometry(),
+  new THREE.PointsMaterial({ color: 0xffe14d, size: 0.32 * H_SCALE, transparent: true, opacity: 0.95, depthWrite: false }));
+ghostGroup.add(topDots);
+const ghostNote = makeLabel(`Topo: um ponto a cada ${fmt(GHOST_DT, 1)} s`, 'lbl3d amber', ghostGroup, new THREE.Vector3());
+/** Posição do topo da árvore para o ângulo θ (mesma rotação da árvore: Rx(θ)·Rz(φ)). */
+const topAt = theta => new THREE.Vector3(0, H, 0).applyEuler(new THREE.Euler(theta, 0, phiAt(theta)));
+function updateGhosts() {
+  const on = ghostGroup.visible;
+  ghosts.forEach(({ a, g, lbl }) => {
+    const reached = SIM.thetaMax >= a - 1e-6 && SIM.theta[0] <= a + 1e-6;
+    g.visible = reached;
+    lbl.visible = on && reached; lbl.element.style.display = lbl.visible ? '' : 'none';
+    if (!reached) return;
+    g.rotation.set(a, 0, phiAt(a));
+    const t = timeForTheta(SIM, a);
+    lbl.element.textContent = `${Math.round(a / DEG)}° · ${fmt(t, 1)} s`;
+  });
+  // arco do topo, do início ao fim da queda simulada
+  const arc = [], n = 60, th0 = SIM.theta[0], th1 = SIM.thetaMax;
+  for (let i = 0; i <= n; i++) arc.push(topAt(th0 + (th1 - th0) * i / n));
+  topArc.geometry.setFromPoints(arc); topArc.computeLineDistances();
+  // um ponto a cada GHOST_DT segundos: espaçados no fim, juntos no começo
+  const dots = [], tEnd = SIM.t[SIM.t.length - 1];
+  for (let t = 0; t <= tEnd + 1e-9; t += GHOST_DT) dots.push(topAt(sampleFall(SIM, t).theta));
+  topDots.geometry.setFromPoints(dots);
+  ghostNote.position.copy(topAt(Math.min(th1, 45 * DEG))).add(new THREE.Vector3(0, 1.2 * H_SCALE, 1.2 * H_SCALE));
+  ghostNote.visible = on; ghostNote.element.style.display = on ? '' : 'none';
+}
+
 // Rótulo da direção de queda
 makeLabel('Direção da Queda (90°)', 'lbl3d amber big', scene, new THREE.Vector3(0, 0.1, 13.4));
 
@@ -562,6 +619,7 @@ function computeFall() {
     SIM.peakGuide = Math.max(SIM.peakGuide, guideLoad(th, SIM.omega[i], k));
   });
   T.fallEnd = T.fallStart + (SIM.stuck ? 6 : SIM.tImpact);
+  updateGhosts();
   T.total = T.fallEnd + 1.5;
 }
 /** Carga na corda guia: inclinação lateral, efeito centrífugo e a puxada lateral (src/core/guide.js). */
@@ -977,6 +1035,7 @@ const trajLabels = trajGroup.children.filter(o => o.isCSS2DObject);
 document.getElementById('tgDims').addEventListener('change', e => setGroupVisible(dimGroup, dimLabels, e.target.checked) || (treeDims.visible = e.target.checked));
 document.getElementById('tgVecs').addEventListener('change', e => setGroupVisible(vecGroup, vecLabels, e.target.checked));
 document.getElementById('tgTraj').addEventListener('change', e => setGroupVisible(trajGroup, trajLabels, e.target.checked));
+document.getElementById('tgGhost').addEventListener('change', e => { setGroupVisible(ghostGroup, [ghostNote], e.target.checked); updateGhosts(); });
 document.getElementById('slF').addEventListener('input', e => { pullF = +e.target.value; updatePullUI(); });
 document.getElementById('slA').addEventListener('input', e => { pullAlphaDeg = +e.target.value; updatePullUI(); });
 document.getElementById('slSide').addEventListener('input', e => { SIDE0 = -(+e.target.value) * DEG; lastStage = -1; updatePullUI(); });
