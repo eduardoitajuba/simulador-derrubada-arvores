@@ -4,6 +4,7 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { DEG, H, R_TIE, ANCHOR, L_ROPE, A2 } from '../core/constants.js';
 import { fmt, clamp01, smooth, sstep } from '../core/math.js';
 import { pullCalc, ropeLength, stopAngle, pullPreview as corePullPreview } from '../core/pull.js';
+import { pullPillText } from '../core/pullText.js';
 
 /* =========================================================================
    1. PARÂMETROS GEOMÉTRICOS (fonte única da verdade)
@@ -444,7 +445,7 @@ let pullF = 300, pullAlphaDeg = 6;
 const pullOn = () => document.getElementById('tgPull').checked;
 const PULL_DESC = [
   ' Corda de tração (laranja) amarrada também a 8 m e ancorada a 16 m na direção da queda, fora do alcance da copa.',
-  ' Ao final do corte, a pessoa puxa o meio da corda de tração de lado (−X): com α pequeno a tração é multiplicada.',
+  ' Ao final do corte, a pessoa puxa o meio da corda de tração de lado (−X): com α pequeno a tração é multiplicada. A corda estica sob carga, então α já aumenta ao puxar e o ganho real fica abaixo de 1/(2·sen α₀).',
   ' Arranque: T = F / (2·sen α) puxa P_tronco para +Z. Com a inclinação, D diminui, α cresce, a corda afrouxa e a gravidade assume.'
 ];
 
@@ -533,7 +534,7 @@ function updatePullUI() {
   document.getElementById('vF').textContent = `${pullF} N`;
   document.getElementById('vA').textContent = `${fmt(pullAlphaDeg, 1)}°`;
   const pv = pullPreview(), pill = document.getElementById('pullPill');
-  pill.textContent = `T ≈ ${fmt(pv.T / 1000)} kN (×${fmt(pv.gain, 1)}; α ${fmt(pullAlphaDeg, 1)}° → ${fmt(pv.alphaV / DEG, 1)}° na vertical) · τ ${fmt(pv.tau / 1000, 1)} ${pv.tau > pv.tauBack ? '>' : '<'} ${fmt(pv.tauBack / 1000, 1)} kN·m ${pv.ok ? '✓' : pv.tau > pv.tauBack ? '✗ trava antes da vertical: α cresce e o ganho cai' : '✗ insuficiente (na prática não cairia)'} · θ₀ máx ≈ ${fmt(pv.maxLean, 1)}°`;
+  pill.textContent = pullPillText(pv, { F: pullF, alphaDeg: pullAlphaDeg, failMsg: '✗ insuficiente (na prática não cairia)' });
   document.getElementById('vLean').textContent = `${fmt(LEAN / DEG, 1)}°`;
   document.getElementById('rLean').textContent = LEAN > 0 ? `${fmt(LEAN / DEG, 1)}° (τ = ${fmt(tauBack() / 1000, 1)} kN·m)` : '0°';
   slider.min = (-LEAN / DEG).toFixed(1);
@@ -562,7 +563,9 @@ function updatePull(t, theta) {
   pullLabels.forEach(l => showL(l, on));
   if (!on) { forceLabels.forEach(l => showL(l, false)); return; }
   const k = smooth((t - PULL_T0) / 1.2) * (1 - smooth((theta / DEG - 8) / 7));
-  const f = pullForces(theta, pullAlphaDeg, pullF);
+  // corda elástica: T não é proporcional a F, então calcula com a força aplicada no instante (F·k)
+  const f = pullForces(theta, pullAlphaDeg, pullF * k);
+  const fFull = pullForces(theta, pullAlphaDeg, pullF);                 // escala dos vetores
   const Pf = V3(0, R_TIE * Math.cos(theta), R_TIE * Math.sin(theta));
   const D = f.D;
   // ponto puxado M: no meio, deslocado para −X de (D/2)·tan α (só enquanto a pessoa puxa)
@@ -594,15 +597,15 @@ function updatePull(t, theta) {
   sq90.visible = k > 0.5;
 
   const act = k > 0.02;
-  document.getElementById('rT').textContent = act ? `${fmt(f.T * k / 1000)} kN` : (t < PULL_T0 ? 'aguardando' : 'frouxa');
+  document.getElementById('rT').textContent = act ? `${fmt(f.T / 1000)} kN (corda +${fmt(f.stretch * 100, 1)}%)` : (t < PULL_T0 ? 'aguardando' : 'frouxa');
   document.getElementById('rGain').textContent = act ? `×${fmt(f.gain, 1)} · α = ${fmt(f.alpha / DEG, 1)}°` : '—';
-  document.getElementById('rTau').textContent = act ? `${fmt(f.tau * k / 1000, 1)} / ${fmt(Math.max(0, -K_I * Math.sin(theta)) / 1000, 1)} kN·m` : '—';
+  document.getElementById('rTau').textContent = act ? `${fmt(f.tau / 1000, 1)} / ${fmt(Math.max(0, -K_I * Math.sin(theta)) / 1000, 1)} kN·m` : '—';
   const show = vecGroup.visible && act;
   [arF, arTa, arTb, arTP, triGroup].forEach(o => o.visible = show);
   forceLabels.forEach(l => showL(l, show));
   if (!show) return;
-  const Fk = pullF * k, Tk = f.T * k;
-  const sc = 2.4 / Math.max(f.T, 1);                         // escala comum: T ↦ 2,4 m
+  const Fk = pullF * k, Tk = f.T;
+  const sc = 2.4 / Math.max(fFull.T, 1);                        // escala comum: T ↦ 2,4 m
   const lenF = Math.max(0.3, Fk * sc), lenT = Math.max(0.4, Tk * sc);
   const dirF = hands.clone().sub(M).normalize();
   arF.position.copy(M); arF.setDirection(dirF); arF.setLength(lenF, Math.min(0.35, lenF * 0.5), 0.2);
@@ -618,7 +621,7 @@ function updatePull(t, theta) {
   plAl.position.copy(M).add(V3(0.5, -0.5, 0.6));
   plAl.element.textContent = `α = ${fmt(f.alpha / DEG, 1)}°`;
   plTP.position.copy(Pf).addScaledVector(dP, lenT + 0.6).add(V3(0, 0.6, 0));
-  plTP.element.innerHTML = `τ = ${fmt(f.tau * k / 1000, 1)} kN·m`;
+  plTP.element.innerHTML = `τ = ${fmt(f.tau / 1000, 1)} kN·m`;
   // triângulo de forças (polígono fechado) junto ao solo, ao lado da pessoa
   const o = V3(-PERSON_DX - 0.4, 0.05, PERSON_Z + 3.2);
   const q1 = o.clone().addScaledVector(dirF.clone().setY(0).normalize(), lenF);

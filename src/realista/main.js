@@ -5,6 +5,8 @@ import { Sky } from 'three/addons/objects/Sky.js';
 import { DEG, G, H, R_TIE, ANCHOR, L_ROPE, A2 } from '../core/constants.js';
 import { fmt, clamp01, smooth, sstep } from '../core/math.js';
 import { pullCalc, ropeLength, pullPreview as corePullPreview } from '../core/pull.js';
+import { pullPillText } from '../core/pullText.js';
+import { guideTension } from '../core/guide.js';
 // random.js precisa ser o primeiro consumidor do RNG: a ordem das chamadas define o cenário
 import { rand, rr, vnoise, fbm } from './random.js';
 import { canvasTex, drawBark, drawEndGrain, drawFreshWood, drawGrass, drawLeaves, drawPalmEnd, drawRope, drawSoftDot, drawSoil, drawStipe } from './textures.js';
@@ -784,7 +786,6 @@ let BACKLEAN = -2 * DEG;                    // inclinação contrária inicial (
 // inclinação cresce durante a queda — a árvore desvia do alvo.
 let SIDE0 = 0;
 const sideDir = () => SIDE0 > 0.01 * DEG ? '−X' : SIDE0 < -0.01 * DEG ? '+X' : '';
-const RHO = 8 * Math.SQRT1_2;               // braço da corda guia em torno do eixo Z (P a 8 m, corda a 45°)
 const PERSON_DX = 10;                       // distância lateral da pessoa ao ponto puxado
 const HAND_Y = GROUND + 1.15;
 let pullF = 300, pullAlphaDeg = 6;
@@ -902,7 +903,8 @@ function pullState(theta, t) {
   const c = pullCalc(theta, S.L2, pullF * k, HANDS);
   S.k = k; S.D2 = c.D; S.Fapp = pullF * k; S.alpha2 = c.alpha;
   S.T = c.T; S.gain = c.gain; S.tau = c.tau;
-  S.T1 = (pullF * k * Math.cos(c.beta) / 2) / (ANCHOR.x / L_ROPE);   // componente lateral levada pela corda guia
+  S.beta = c.beta; S.stretch = c.stretch;
+  if (k > 0.02) S.Tpeak = Math.max(S.Tpeak, c.T);              // pico real (a árvore anda antes de F chegar ao máximo)
   return S.tau;
 }
 /** Previsão (antes do Play) com os valores dos controles, na inclinação inicial. */
@@ -914,7 +916,7 @@ function updatePullUI() {
   document.getElementById('vLean').textContent = `${fmt(-BACKLEAN / DEG, 1)}°`;
   document.getElementById('vSide').textContent = sideDir() ? `${fmt(Math.abs(SIDE0) / DEG, 1)}° ${sideDir()}` : '0°';
   if (pullEnabled()) {
-    pill.textContent = `T ≈ ${fmt(pv.T / 1000, 2)} kN (×${fmt(pv.gain, 1)}; α ${fmt(pullAlphaDeg, 1)}° → ${fmt(pv.alphaV / DEG, 1)}° na vertical) · τ ${fmt(pv.tau / 1000, 1)} ${pv.tau > pv.tauBack ? '>' : '<'} ${fmt(pv.tauBack / 1000, 1)} kN·m ${pv.ok ? '✓' : pv.tau > pv.tauBack ? '✗ trava antes da vertical' : '✗ insuficiente'} · θ₀ máx ≈ ${fmt(pv.maxLean, 1)}°`;
+    pill.textContent = pullPillText(pv, { F: pullF, alphaDeg: pullAlphaDeg });
     pill.className = 'pill ' + (pv.ok ? 'ok' : 'bad');
   } else {
     const ok = BACKLEAN === 0;
@@ -1098,7 +1100,7 @@ function resetSim() {
   setGuideLength();
   Object.assign(S, { t: 0, theta: BACKLEAN, phi: SIDE0, omega: 0, falling: false, impacted: false, settled: false, settleT: 0,
     tFallStart: 0, tImpact: 0, impactV: 0, squash: 1, squashV: 0, cracked: false, sawLast: 0, endT: 0,
-    dyn: false, tPull: 0, lenFixed: false, L2: 0, alpha2: 0, k: 0, T: 0, gain: 0, tau: 0, T1: 0, Fapp: 0, stuck: false });
+    dyn: false, tPull: 0, lenFixed: false, L2: 0, alpha2: 0, k: 0, T: 0, gain: 0, tau: 0, Tpeak: 0, beta: 0, stretch: 0, Fapp: 0, stuck: false });
   setNotch(NOTCH_OUT + 0.01); setKerf(0);
   parts.forEach(p => p.alive = false);
   crown.scale.set(1, 1, 1);
@@ -1122,7 +1124,7 @@ const buildStages = () => ({
     + (pullEnabled() ? ' A corda de tração afrouxa sozinha logo no início: a pessoa solta e a gravidade assume.' : '')
     + (SIDE0 > 0.01 * DEG ? ' Com a inclinação para −X, P_tronco anda num plano x = constante: a queda segue paralela a +Z.' : '')
     + (SIDE0 < -0.01 * DEG ? ' Inclinação para +X: a corda guia afrouxa e a árvore desvia do alvo — veja a direção da queda.' : '')],
-  pull:  ['Tração lateral — alavanca de arranque', `Uma pessoa puxa pelo meio a corda de tração, a 90° dela. Com desvio α pequeno, T = F / (2·sen α) fica muitas vezes maior que a força da pessoa e vence a inclinação contrária de ${fmt(-BACKLEAN / DEG, 1)}°. A corda guia absorve a componente lateral.`
+  pull:  ['Tração lateral — alavanca de arranque', `Uma pessoa puxa pelo meio a corda de tração, a 90° dela. Com desvio α pequeno, T = F / (2·sen α) fica muitas vezes maior que a força da pessoa e vence a inclinação contrária de ${fmt(-BACKLEAN / DEG, 1)}°. A corda estica sob carga, então α já cresce ao puxar e o ganho real fica abaixo de 1/(2·sen α₀). A corda guia absorve só a componente lateral.`
     + ' Como a corda tem comprimento fixo, à medida que a árvore avança α aumenta e o ganho T/F cai.'],
   stuck: pullEnabled()
     ? ['Força insuficiente', `O torque da tração não vence o peso da inclinação contrária (θ₀ = ${fmt(-BACKLEAN / DEG, 1)}°): conforme a árvore avança, α aumenta e a tração cai até equilibrar o peso. Aumente F, diminua α ou use cunhas no corte de abate — e use Replay. Não termine o corte: a árvore cairia para trás, sobre o galpão.`]
@@ -1263,14 +1265,16 @@ function applyState() {
   $('rSide').textContent = sideDir() ? `${fmt(Math.abs(SIDE0) / DEG, 1)}° para ${sideDir()}` : '0°';
   updatePullVisuals();
   const pOn = pullEnabled() && S.dyn && S.k > 0.001;
-  $('rT').textContent = pOn ? `${fmt(S.T / 1000, 2)} kN` : (pullEnabled() ? (S.falling ? 'frouxa' : 'esticada (sem carga)') : '—');
+  $('rT').textContent = pOn ? `${fmt(S.T / 1000, 2)} kN (pico ${fmt(S.Tpeak / 1000, 2)} · corda +${fmt(S.stretch * 100, 1)}%)` : (pullEnabled() ? (S.falling ? 'frouxa' : 'esticada (sem carga)') : '—');
   $('rGain').textContent = pOn ? `×${fmt(S.gain, 1)} (α = ${fmt(S.alpha2 / DEG, 1)}°)` : '—';
   $('rTau').textContent = pOn ? `${fmt(S.tau / 1000, 1)} / ${fmt(Math.max(0, -K_GRAV * I_HINGE * Math.sin(S.theta)) / 1000, 1)} kN·m` : '—';
   $('rLean').textContent = BACKLEAN < -0.01 * DEG ? `${fmt(-BACKLEAN / DEG, 1)}° (τ = ${fmt(K_GRAV * I_HINGE * Math.sin(-BACKLEAN) / 1000, 1)} kN·m)` : '0°';
-  // corda guia: carga da inclinação lateral para −X (τ_lado = K·I·sen φ, braço ≈ 5,66 m) + componente da tração
-  const t1Side = SIDE0 > 0 && !S.impacted ? K_GRAV * I_HINGE * Math.sin(SIDE0) / RHO : 0;
-  const t1 = t1Side + (pOn ? S.T1 : 0);
-  $('rT1').textContent = t1 > 1 ? `${fmt(t1 / 1000, 2)} kN` + (t1Side > 1 ? ' (lado)' : '') : (SIDE0 < 0 ? 'frouxa' : '—');
+  // corda guia (src/core/guide.js): a queda em si não a carrega; só cargas laterais —
+  // inclinação lateral (cai com cos θ), efeito centrífugo (alivia) e a puxada lateral na amarração
+  const g1 = S.impacted ? { T: 0, side: 0 } : guideTension({ K: K_GRAV, I: I_HINGE, phi: S.phi, theta: S.theta, omega: S.omega,
+    Fside: pOn ? S.Fapp * Math.cos(S.beta) / 2 : 0 });
+  $('rT1').textContent = g1.T > 1 ? `${fmt(g1.T / 1000, 2)} kN` + (Math.abs(g1.side) > 1 && SIDE0 > 0 ? ' (lado)' : '')
+    : (SIDE0 < -0.01 * DEG ? 'frouxa' : '0 (a queda não estica a guia)');
   $('rImp').textContent = S.impacted ? `${fmt(S.impactV, 1)} m/s (${fmt(S.impactV * 3.6, 0)} km/h)` : '—';
   chipAngle.textContent = `θ = ${fmt(deg, 1)}°`;
 
