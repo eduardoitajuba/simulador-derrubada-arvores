@@ -4,7 +4,7 @@ Simulador 3D, no navegador, da derrubada direcionada de uma árvore com **corda 
 e **corda de tração lateral**. Mostra por que a queda sai a 90° da linha tronco–estaca,
 quanto a corda de tração multiplica a força de quem puxa e se as cordas aguentam.
 
-**Abrir o simulador:** <https://eduardoitajuba.github.io/simulacao_corte_arvores/>
+**Abrir o simulador:** <https://eduardoitajuba.github.io/simulador-derrubada-arvores/>
 
 > ⚠️ **Simulação didática.** Os resultados são estimativas de um modelo simplificado
 > (massa calculada pelo DAP, madeira e cordas com valores típicos). Não substituem a
