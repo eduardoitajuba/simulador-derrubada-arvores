@@ -1,0 +1,73 @@
+/* =========================================================================
+   Coluna lateral de informações (compartilhada pelos dois modos)
+   A coluna vai do topo até logo acima da barra de controles (--ctrlH é
+   medida em tempo real por initLayout) e rola sozinha: os painéis nunca
+   passam por baixo da barra. Cada painel é um <details> recolhível.
+   ========================================================================= */
+:root{
+  --viz-pull:#e76624;      /* tração (mesma família da corda de tração na cena) */
+  --viz-weight:#338ced;    /* peso */
+  --viz-grid:#2a3242; --viz-axis:#3a4660;
+  --viz-text:#e6ebf2; --viz-muted:#93a0b4;
+  --st-ok:#46d39a; --st-warn:#ffb238; --st-bad:#ff6a5a;
+}
+#side{position:absolute;top:12px;right:12px;bottom:var(--ctrlH,210px);width:320px;z-index:10;
+  display:flex;flex-direction:column;gap:8px;overflow-y:auto;overscroll-behavior:contain;
+  scrollbar-width:thin;scrollbar-color:#3a4660 transparent;pointer-events:none}
+#side > .panel{position:static;width:auto;max-width:none;top:auto;right:auto;pointer-events:auto;flex:0 0 auto}
+#title{max-height:calc(100% - var(--ctrlH,210px) - 12px);overflow-y:auto;scrollbar-width:thin}
+
+/* Telas largas: a barra de controles ocupa só a área à esquerda da coluna,
+   e a coluna desce até o rodapé (bem mais altura para os painéis). */
+@media (min-width:1001px) and (min-height:501px){
+  #controls{left:12px;right:344px;width:auto;max-width:none;transform:none}
+  body.ui-hidden #controls{transform:translateY(30px)}
+  #side{bottom:12px}
+}
+
+/* Cabeçalho recolhível: título + resumo de uma linha (visível mesmo fechado) */
+details.panel > summary{list-style:none;cursor:pointer;display:flex;align-items:baseline;gap:8px;
+  font-size:12px;color:var(--viz-muted);text-transform:uppercase;letter-spacing:1px;margin:-2px 0;user-select:none}
+details.panel > summary::-webkit-details-marker{display:none}
+details.panel > summary::before{content:'▸';font-size:10px;transition:transform .15s;display:inline-block}
+details.panel[open] > summary::before{transform:rotate(90deg)}
+details.panel[open] > summary{margin-bottom:8px}
+details.panel > summary .sum{margin-left:auto;text-transform:none;letter-spacing:0;font-family:Consolas,Menlo,monospace;
+  font-size:11.5px;color:var(--viz-text);white-space:nowrap}
+
+/* Tabelas de dados dos painéis novos */
+table.kv{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+table.kv td{padding:3px 0;border-bottom:1px dashed #263044;vertical-align:top}
+table.kv td:last-child{text-align:right;font-family:Consolas,Menlo,monospace}
+table.kv th{font-weight:600;color:var(--viz-muted);font-size:11px;text-align:right;padding:0 0 3px}
+table.kv th:first-child{text-align:left}
+.verdict{margin-top:8px;padding:6px 8px;border-radius:6px;font-size:12px;line-height:1.4;border:1px solid}
+.st-ok{color:var(--st-ok)} .st-atencao{color:var(--st-warn)} .st-perigo{color:var(--st-bad)}
+.verdict.st-ok{border-color:#2f7a5a;background:rgba(70,211,154,.08)}
+.verdict.st-perigo{border-color:#9a3b30;background:rgba(255,106,90,.08)}
+.verdict.st-atencao{border-color:#8a6420;background:rgba(255,178,56,.08)}
+.note{font-size:10.5px;color:var(--viz-muted);line-height:1.4;margin-top:6px}
+.ropeSel{display:flex;align-items:center;gap:6px;font-size:12px;margin-bottom:6px;color:#cfd7e3}
+.ropeSel select{background:#1d2431;color:var(--viz-text);border:1px solid #33405a;border-radius:6px;padding:3px 6px;font-size:12px}
+
+/* Gráfico (canvas) */
+.chartLegend{display:flex;gap:12px;font-size:11px;color:var(--viz-text);margin-bottom:4px}
+.chartLegend i{display:inline-block;width:12px;height:2px;border-radius:1px;vertical-align:middle;margin-right:5px}
+.chartWrap{position:relative}
+.chartWrap canvas{display:block;width:100%;height:270px;touch-action:none}
+.chartTip{position:absolute;pointer-events:none;background:rgba(10,14,20,.94);border:1px solid #3a4660;border-radius:6px;
+  padding:5px 7px;font-size:11px;line-height:1.45;color:var(--viz-text);font-family:Consolas,Menlo,monospace;white-space:nowrap;z-index:2}
+.chartTip i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:middle}
+.chartFoot{display:flex;justify-content:space-between;align-items:center;margin-top:4px}
+.chartFoot button{padding:2px 8px;font-size:11px}
+table.chartTable{width:100%;border-collapse:collapse;font-size:11px;font-variant-numeric:tabular-nums;margin-top:6px}
+table.chartTable th,table.chartTable td{padding:2px 3px;text-align:right;border-bottom:1px dashed #263044;font-family:Consolas,Menlo,monospace}
+table.chartTable th{font-family:inherit;color:var(--viz-muted);font-weight:600}
+
+/* Telas pequenas: a coluna volta ao fluxo do HUD e só ficam as leituras essenciais */
+@media (max-width:700px), (max-height:500px){
+  #side{display:contents}
+  #pullPanel,#chartPanel,#ropePanel{display:none}
+  #title{max-height:none}
+  details.panel > summary{display:none}
+}

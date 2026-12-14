@@ -23,6 +23,9 @@ corda guia até a estaca em (8, 0, 0), queda a 90° (+Z). Corda de tração late
 - Three.js fixado em 0.160.0 e importado do npm (`three`, `three/addons/...`): o build não
   pode depender de CDN nem de assets externos; deve abrir offline e via `file://`.
 - A física compartilhada fica em `src/core/`; o que for de um modo só fica na pasta dele.
+- `src/ui/` é a interface comum aos dois modos: coluna lateral de painéis recolhíveis (`panels.js`/`panels.css`:
+  previsão do arranque, gráfico da tração, segurança das cordas) e a malha da cunha (`wedgeMesh.js`).
+  A previsão usa a mesma simulação da queda (`simulateFall`), então tração e cunha juntas dão o veredito certo.
 - Ao mexer na física, confira os dois modos e os testes.
 - `src/didatico/main.js` e `src/realista/main.js` continuam grandes de propósito: dividi-los
   exige trocar as globais mutáveis (`LEAN`, `S`, `time`, constantes da espécie) por um objeto

@@ -37,6 +37,7 @@
   ============================================================================
 -->
 <link rel="stylesheet" href="/src/didatico/style.css" />
+<link rel="stylesheet" href="/src/ui/panels.css" />
 
 </head>
 <body>
@@ -54,8 +55,8 @@
 </div>
 
 <!-- Leituras numéricas ao vivo -->
-<div id="readout" class="panel">
-  <h2>Leituras ao vivo</h2>
+<details id="readout" class="panel" open>
+  <summary><span>Leituras ao vivo</span><span class="sum"></span></summary>
   <table>
     <tr class="core"><td>Ângulo de queda θ</td><td id="rTheta">0,0°</td></tr>
     <tr><td>P<sub>tronco</sub> (x, y, z)</td><td id="rP">0,00 · 8,00 · 0,00</td></tr>
@@ -71,11 +72,11 @@
     <tr class="pullRow"><td>Torque da tração / contrário</td><td id="rTau">—</td></tr>
     <tr><td>Inclinação para trás θ₀ (−Z)</td><td id="rLean">—</td></tr>
   </table>
-</div>
+</details>
 
 <!-- Explicação matemática -->
-<div id="theory" class="panel">
-  <h2>Por que 90°?</h2>
+<details id="theory" class="panel">
+  <summary><span>Por que 90°?</span><span class="sum">x = 0 ⇒ 90°</span></summary>
   O ponto de amarração obedece a duas restrições:<br>
   <code>|P − O| = 8</code> (dobradiça)<br>
   <code>|P − P<sub>solo</sub>| = √128</code> (corda)<br>
@@ -84,7 +85,7 @@
   A interseção é um <b>círculo no plano x = 0</b>, perpendicular à linha de base.
   Por isso a corda tensionada "trilha" o tombamento a 90°: recuar (−X) exigiria
   esticar a corda, e o entalhe voltado a +Z define o sentido.
-</div>
+</details>
 
 </div><!-- /#hud -->
 
@@ -119,8 +120,10 @@
     <span id="angleVal">0,0°</span>
   </div>
   <div class="row">
-    <span class="lbl">Tração</span>
+    <span class="lbl">Arranque</span>
     <label class="tg"><input id="tgPull" type="checkbox" checked /> Corda de tração</label>
+    <label class="tg" title="Cunha cravada no corte de abate: levanta a parte de trás do tronco"><input id="tgWedge" type="checkbox" /> Cunha</label>
+    <label class="tg sl" title="Espessura (altura) da cunha">e <input id="slWedge" type="range" min="1" max="6" step="0.5" value="3" /><b id="vWedge">3,0 cm</b></label>
     <label class="tg sl">F <input id="slF" type="range" min="50" max="600" step="10" value="300" /><b id="vF">300 N</b></label>
     <label class="tg sl">α <input id="slA" type="range" min="2" max="30" step="0.5" value="6" /><b id="vA">6,0°</b></label>
     <label class="tg sl" title="Inclinação natural da árvore para trás (−Z), contra a direção de queda">Trás θ₀ <input id="slLean" type="range" min="0" max="15" step="0.5" value="2" /><b id="vLean">2,0°</b></label>

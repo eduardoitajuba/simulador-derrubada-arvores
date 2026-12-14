@@ -4,10 +4,13 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { Sky } from 'three/addons/objects/Sky.js';
 import { DEG, H, R_TIE, ANCHOR, L_ROPE, A2 } from '../core/constants.js';
 import { fmt, clamp01, smooth, sstep } from '../core/math.js';
-import { pullCalc, ropeLength, pullPreview as corePullPreview } from '../core/pull.js';
-import { pullPillText } from '../core/pullText.js';
+import { pullCalc, ropeLength, pullCurve, stopAngle, pullPreview as corePullPreview } from '../core/pull.js';
+import { ROPES, DEFAULT_ROPE } from '../core/ropes.js';
+import { initLayout, buildSidebar, renderStartPanel, renderRopePanel } from '../ui/panels.js';
+import { wedgeArm, wedgeLift, wedgeRamp, wedgeForce } from '../core/wedge.js';
+import { makeWedge, setWedgeThickness, placeWedge } from '../ui/wedgeMesh.js';
 import { guideTension } from '../core/guide.js';
-import { treeMass, HINGE_DAMP, pullRamp, hingeSubstep } from '../core/hinge.js';
+import { treeMass, HINGE_DAMP, pullRamp, hingeSubstep, simulateFall } from '../core/hinge.js';
 // random.js precisa ser o primeiro consumidor do RNG: a ordem das chamadas define o cenário
 import { rand, rr, vnoise, fbm } from './random.js';
 import { canvasTex, drawBark, drawEndGrain, drawFreshWood, drawGrass, drawLeaves, drawPalmEnd, drawRope, drawSoftDot, drawSoil, drawStipe } from './textures.js';
@@ -278,6 +281,12 @@ const clipOpts = { clippingPlanes: notchWorld, clipIntersection: true, clipShado
 const kerfMat = new THREE.MeshBasicMaterial({ color: 0x120c07, side: THREE.DoubleSide });
 const kerf = new THREE.Mesh(new THREE.BufferGeometry(), kerfMat);
 treePivot.add(kerf);
+// Cunha de abate (opcional): entra no corte de abate pelo lado −Z (src/core/wedge.js)
+const wedgeMesh = makeWedge(); wedgeMesh.visible = false; scene.add(wedgeMesh);
+const wedgeOn = () => document.getElementById('tgWedge').checked;
+let wedgeE = 0.03;                                    // espessura da cunha [m]
+const wedgeD = () => wedgeArm(R_BASE);                // distância ao eixo da dobradiça (depende da espécie)
+const wedgeSupport = t => BACKLEAN + wedgeLift(wedgeE, wedgeD()) * wedgeRamp(t, 0);   // apoio que sobe (t desde o arranque)
 function setKerf(k) {
   kerf.visible = k > 0.001;
   if (!kerf.visible) return;
@@ -900,7 +909,7 @@ function pullState(theta, t) {
   if (!S.lenFixed) { S.L2 = ropeLength(theta, pullAlphaDeg); S.lenFixed = true; }
   // força: sobe em 1,5 s; a pessoa solta entre 8° e 15° de inclinação
   const k = pullRamp(t, S.tPull, theta);
-  const c = pullCalc(theta, S.L2, pullF * k, HANDS);
+  const c = pullCalc(theta, S.L2, pullF * k, HANDS, ropeSpec.EA);
   S.k = k; S.D2 = c.D; S.Fapp = pullF * k; S.alpha2 = c.alpha;
   S.T = c.T; S.gain = c.gain; S.tau = c.tau;
   S.beta = c.beta; S.stretch = c.stretch;
@@ -908,16 +917,37 @@ function pullState(theta, t) {
   return S.tau;
 }
 /** Previsão (antes do Play) com os valores dos controles, na inclinação inicial. */
-const pullPreview = () => corePullPreview({ theta0: BACKLEAN, alphaDeg: pullAlphaDeg, F: pullF, K: K_GRAV * I_HINGE, hands: HANDS });
+let ropeSpec = ROPES[DEFAULT_ROPE];                      // diâmetro escolhido no painel de cordas (rigidez EA e ruptura)
+let UI = null;                                        // coluna lateral (montada antes do primeiro updatePullUI)
+const pullArgs = () => ({ theta0: BACKLEAN, alphaDeg: pullAlphaDeg, F: pullF, K: K_GRAV * I_HINGE, hands: HANDS, EA: ropeSpec.EA });
+const pullPreview = () => corePullPreview(pullArgs());
+/** Previsão: a mesma queda simulada (tração e/ou cunha), sem efeitos visuais. */
+function predictFall() {
+  const on = pullEnabled(), wedge = wedgeOn(), Lr = ropeLength(BACKLEAN, pullAlphaDeg);
+  return simulateFall({
+    K: K_GRAV, I: I_HINGE, theta0: BACKLEAN, thetaEnd: THETA_IMPACT, damp: DAMP,
+    tauExt: on ? (th, t) => pullCalc(th, Lr, pullF * pullRamp(t, 0, th), HANDS, ropeSpec.EA).tau : () => 0,
+    cosPhi: th => Math.cos(SIDE0 < 0 ? SIDE0 * (1 + 2.2 * sstep(0, 55 * DEG, th)) : SIDE0),
+    kick: !on && !wedge && BACKLEAN === 0 ? { theta: 0.25 * DEG, omega: 0.9 * DEG } : null,
+    thetaMinAt: wedge ? wedgeSupport : null
+  });
+}
 function updatePullUI() {
   document.getElementById('vF').textContent = `${pullF} N`;
   document.getElementById('vA').textContent = `${fmt(pullAlphaDeg, 1)}°`;
   const pv = pullPreview(), pill = document.getElementById('pullPill');
   document.getElementById('vLean').textContent = `${fmt(-BACKLEAN / DEG, 1)}°`;
   document.getElementById('vSide').textContent = sideDir() ? `${fmt(Math.abs(SIDE0) / DEG, 1)}° ${sideDir()}` : '0°';
-  if (pullEnabled()) {
-    pill.textContent = pullPillText(pv, { F: pullF, alphaDeg: pullAlphaDeg });
-    pill.className = 'pill ' + (pv.ok ? 'ok' : 'bad');
+  const on = pullEnabled(), fall = predictFall(), stop = fall.stuck ? fall.theta[fall.theta.length - 1] : null;
+  const d = wedgeD(), K = K_GRAV * I_HINGE;
+  const wedge = wedgeOn() ? { e: wedgeE, d, lift: wedgeLift(wedgeE, d), force: wedgeForce(K, BACKLEAN, d) } : null;
+  // previsão detalhada na coluna lateral; na barra fica só o veredito
+  const v = renderStartPanel(UI.pull, { pv: on ? pv : null, F: pullF, alphaDeg: pullAlphaDeg, wedge, fall, theta0: BACKLEAN });
+  UI.chart.setData(pullCurve(pullArgs()), on ? stop : null);
+  document.getElementById('chartPanel').style.display = on ? '' : 'none';
+  if (v) {
+    pill.textContent = v.short + (on ? ` · T ≤ ${fmt(pv.T / 1000, 2)} kN` : '');
+    pill.className = 'pill ' + (v.cls === 'st-ok' ? 'ok' : 'bad');
   } else {
     const ok = BACKLEAN === 0;
     pill.textContent = ok ? 'sem tração: queda pela gravidade' : `sem tração: θ₀ = ${fmt(-BACKLEAN / DEG, 1)}° leva a árvore para trás ✗`;
@@ -1100,7 +1130,7 @@ function resetSim() {
   setGuideLength();
   Object.assign(S, { t: 0, theta: BACKLEAN, phi: SIDE0, omega: 0, falling: false, impacted: false, settled: false, settleT: 0,
     tFallStart: 0, tImpact: 0, impactV: 0, squash: 1, squashV: 0, cracked: false, sawLast: 0, endT: 0,
-    dyn: false, tPull: 0, lenFixed: false, L2: 0, alpha2: 0, k: 0, T: 0, gain: 0, tau: 0, Tpeak: 0, beta: 0, stretch: 0, Fapp: 0, stuck: false });
+    dyn: false, tPull: 0, lenFixed: false, L2: 0, alpha2: 0, k: 0, T: 0, gain: 0, tau: 0, Tpeak: 0, T1peak: 0, beta: 0, stretch: 0, Fapp: 0, stuck: false });
   setNotch(NOTCH_OUT + 0.01); setKerf(0);
   parts.forEach(p => p.alive = false);
   crown.scale.set(1, 1, 1);
@@ -1124,20 +1154,24 @@ const buildStages = () => ({
     + (pullEnabled() ? ' A corda de tração afrouxa sozinha logo no início: a pessoa solta e a gravidade assume.' : '')
     + (SIDE0 > 0.01 * DEG ? ' Com a inclinação para −X, P_tronco anda num plano x = constante: a queda segue paralela a +Z.' : '')
     + (SIDE0 < -0.01 * DEG ? ' Inclinação para +X: a corda guia afrouxa e a árvore desvia do alvo — veja a direção da queda.' : '')],
-  pull:  ['Tração lateral — alavanca de arranque', `Uma pessoa puxa pelo meio a corda de tração, a 90° dela. Com desvio α pequeno, T = F / (2·sen α) fica muitas vezes maior que a força da pessoa e vence a inclinação contrária de ${fmt(-BACKLEAN / DEG, 1)}°. A corda estica sob carga, então α já cresce ao puxar e o ganho real fica abaixo de 1/(2·sen α₀). A corda guia absorve só a componente lateral.`
-    + ' Como a corda tem comprimento fixo, à medida que a árvore avança α aumenta e o ganho T/F cai.'],
-  stuck: pullEnabled()
+  pull:  !pullEnabled() && wedgeOn() ? ['Cunha de abate — arranque', WEDGE_TXT()] : ['Tração lateral — alavanca de arranque', `Uma pessoa puxa pelo meio a corda de tração, a 90° dela. Com desvio α pequeno, T = F / (2·sen α) fica muitas vezes maior que a força da pessoa e vence a inclinação contrária de ${fmt(-BACKLEAN / DEG, 1)}°. A corda estica sob carga, então α já cresce ao puxar e o ganho real fica abaixo de 1/(2·sen α₀). A corda guia absorve só a componente lateral.`
+    + ' Como a corda tem comprimento fixo, à medida que a árvore avança α aumenta e o ganho T/F cai.'
+    + (wedgeOn() ? ' ' + WEDGE_TXT() : '')],
+  stuck: !pullEnabled() && wedgeOn()
+    ? ['Cunha insuficiente', `A cunha de ${fmt(wedgeE * 100, 1)} cm levanta só ${fmt(wedgeLift(wedgeE, wedgeD()) / DEG, 1)}°, menos que a inclinação para trás (θ₀ = ${fmt(-BACKLEAN / DEG, 1)}°): a árvore fica apoiada na cunha. Use uma cunha mais grossa, empilhe cunhas ou some a corda de tração — e use Replay.`]
+    : pullEnabled()
     ? ['Força insuficiente', `O torque da tração não vence o peso da inclinação contrária (θ₀ = ${fmt(-BACKLEAN / DEG, 1)}°): conforme a árvore avança, α aumenta e a tração cai até equilibrar o peso. Aumente F, diminua α ou use cunhas no corte de abate — e use Replay. Não termine o corte: a árvore cairia para trás, sobre o galpão.`]
     : ['Sem tração: árvore apoiada para trás', `Com θ₀ = ${fmt(-BACKLEAN / DEG, 1)}° para trás, a gravidade puxa a árvore contra as cordas, na direção do galpão. A corda guia sozinha não a faz cair para a frente: ative a corda de tração.`],
   rest:  ['Impacto e acomodação', SIDE0 < -0.01 * DEG
     ? 'Contato com o solo. Sem a corda guia para segurar a inclinação para +X, a árvore desviou do alvo: a guia só controla o lado oposto à sua estaca.'
     : 'Contato com o solo: poeira, folhas e acomodação da copa. P_tronco permaneceu num plano x = constante: queda paralela à direção de 90° da linha de base.']
 });
+const WEDGE_TXT = () => `Cunha: as marretadas a fazem entrar no corte de abate e levantar a parte de trás do tronco — Δθ = atan(e/d) = ${fmt(wedgeLift(wedgeE, wedgeD()) / DEG, 1)}° (e = ${fmt(wedgeE * 100, 1)} cm, d = ${fmt(wedgeD(), 2)} m). Se passar da vertical, a gravidade assume.`;
 let STAGES = buildStages();
 function stageKey() {
   if (S.impacted) return 'rest';
   if (S.falling) return 'fall';
-  if (S.dyn && (pullEnabled() || S.stuck)) return S.stuck ? 'stuck' : 'pull';
+  if (S.dyn && (pullEnabled() || wedgeOn() || S.stuck)) return S.stuck ? 'stuck' : 'pull';
   if (S.t >= TL.backStart) return 'back';
   if (S.t >= TL.notchStart) return 'notch';
   return 'prep';
@@ -1162,14 +1196,15 @@ function stepSim(dt) {
   if (!S.dyn && S.t >= TL.fallStart) {
     S.dyn = true; S.tPull = S.t;
     // sem corda de tração: pequena perturbação (cunha/peso da copa) rompe o equilíbrio
-    if (!pullEnabled() && BACKLEAN === 0) { S.theta = 0.25 * DEG; S.omega = 0.9 * DEG; }
+    if (!pullEnabled() && !wedgeOn() && BACKLEAN === 0) { S.theta = 0.25 * DEG; S.omega = 0.9 * DEG; }
   }
   if (S.dyn && !S.falling && S.theta > 0.3 * DEG) { S.falling = true; S.tFallStart = S.t; }
   if (S.falling && !S.cracked && S.theta > 1.2 * DEG) { S.cracked = true; sndCrack(); splinters(); shake = Math.max(shake, 0.04); }
 
   // --- Dinâmica de corpo rígido em torno da dobradiça ---
   if (S.dyn && !S.settled) {
-    const n = 8, h = dt / n, thMin = Math.min(BACKLEAN, 0);
+    // apoio por baixo: o corte de abate (não recua) ou a cunha, que sobe com as marretadas
+    const n = 8, h = dt / n, thMin = wedgeOn() ? wedgeSupport(S.t - S.tPull) : Math.min(BACKLEAN, 0);
     for (let i = 0; i < n; i++) {
       const tauPull = pullEnabled() ? pullState(S.theta, S.t) : 0;
       hingeSubstep(S, h, { K: K_GRAV, damp: DAMP, cosPhi: Math.cos(S.phi), extAcc: tauPull / I_HINGE, thetaMin: thMin });
@@ -1270,6 +1305,14 @@ function applyState() {
   // inclinação lateral (cai com cos θ), efeito centrífugo (alivia) e a puxada lateral na amarração
   const g1 = S.impacted ? { T: 0, side: 0 } : guideTension({ K: K_GRAV, I: I_HINGE, phi: S.phi, theta: S.theta, omega: S.omega,
     Fside: pOn ? S.Fapp * Math.cos(S.beta) / 2 : 0 });
+  S.T1peak = Math.max(S.T1peak, g1.T);
+  UI.chart.setCursor(S.theta);
+  wedgeMesh.visible = wedgeOn() && S.t >= TL.backEnd;
+  if (wedgeMesh.visible) { setWedgeThickness(wedgeMesh, wedgeE); placeWedge(wedgeMesh, { rBase: R_BASE, cutY: BACK_Y, insert: S.dyn ? wedgeRamp(S.t, S.tPull) : 0 }); }
+  renderRopePanel(UI.rope, ropeSpec, {
+    pull: pullEnabled() ? { now: pOn ? S.T : 0, peak: S.Tpeak } : null,
+    guide: { now: g1.T, peak: S.T1peak }
+  }, { guideSlack: SIDE0 < -0.01 * DEG });
   $('rT1').textContent = g1.T > 1 ? `${fmt(g1.T / 1000, 2)} kN` + (Math.abs(g1.side) > 1 && SIDE0 > 0 ? ' (lado)' : '')
     : (SIDE0 < -0.01 * DEG ? 'frouxa' : '0 (a queda não estica a guia)');
   $('rImp').textContent = S.impacted ? `${fmt(S.impactV, 1)} m/s (${fmt(S.impactV * 3.6, 0)} km/h)` : '—';
@@ -1380,6 +1423,15 @@ $('slLean').oninput = e => {
   STAGES = buildStages(); lastStageKey = ''; updatePullUI();
 };
 $('tgPull').onchange = () => { setPlaying(false); resetSim(); STAGES = buildStages(); lastStageKey = ''; updatePullUI(); };
+$('tgWedge').onchange = $('tgPull').onchange;
+$('slWedge').oninput = e => {
+  wedgeE = +e.target.value / 100; $('vWedge').textContent = `${fmt(+e.target.value, 1)} cm`;
+  if (S.dyn) { setPlaying(false); resetSim(); }
+  STAGES = buildStages(); lastStageKey = ''; updatePullUI();
+};
+UI = buildSidebar({ readout: document.getElementById('readout'),
+  onRope: r => { ropeSpec = r; setPlaying(false); resetSim(); updatePullUI(); } });
+initLayout();
 updatePullUI();
 
 // Seletor de espécie: troca na hora, sem recarregar (funciona com o arquivo aberto localmente)

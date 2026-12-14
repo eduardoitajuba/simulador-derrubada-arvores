@@ -124,3 +124,17 @@ export function pullPreview({ theta0, alphaDeg, F, K, hands = null, EA = ROPE_EA
     start: startPull({ theta0, alphaDeg, K, hands, EA })
   };
 }
+
+/**
+ * Curvas para o gráfico: tração, α e torques de θ₀ até thetaEnd, com a força toda e a corda
+ * montada em θ₀. tauBack é o torque do peso contra a queda (0 depois da vertical).
+ */
+export function pullCurve({ theta0, alphaDeg, F, K, hands = null, EA = ROPE_EA, thetaEnd = 20 * DEG, n = 120 }) {
+  const Lr = ropeLength(theta0, alphaDeg), rows = [];
+  for (let i = 0; i <= n; i++) {
+    const theta = theta0 + (thetaEnd - theta0) * i / n;
+    const c = pullCalc(theta, Lr, F, hands, EA);
+    rows.push({ theta, T: c.T, alpha: c.alpha, tau: c.tau, tauBack: Math.max(0, backTorque(K, theta)) });
+  }
+  return rows;
+}

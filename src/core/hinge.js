@@ -34,17 +34,19 @@ export function hingeSubstep(s, h, { K, damp = HINGE_DAMP, cosPhi = 1, extAcc = 
  * Simula a queda a partir de θ₀ parada, até o contato com o solo (thetaEnd) ou tMax.
  * tauExt(θ, t): torque externo [N·m] (tração). cosPhi(θ): inclinação lateral.
  * kick: { theta, omega } perturbação inicial (estalo da dobradiça sem tração).
+ * thetaMinAt(t): apoio por baixo (corte de abate; sobe se houver cunha). Padrão: min(θ₀, 0).
  * Devolve amostras a cada SUBSTEP, o instante do impacto (ou null) e se a árvore travou.
  */
 export function simulateFall({ K, I, theta0, thetaEnd = Math.PI / 2, tauExt = () => 0, cosPhi = () => 1,
-                               kick = null, tMax = 12, damp = HINGE_DAMP }) {
+                               kick = null, tMax = 12, damp = HINGE_DAMP, thetaMinAt = null }) {
   const s = { theta: kick ? kick.theta : theta0, omega: kick ? kick.omega : 0 };
   const thetaMin = Math.min(theta0, 0), h = SUBSTEP;
   const t = [0], theta = [s.theta], omega = [s.omega];
   let tImpact = null;
   for (let i = 1; i * h <= tMax; i++) {
     const ti = i * h;
-    hingeSubstep(s, h, { K, damp, cosPhi: cosPhi(s.theta), extAcc: tauExt(s.theta, ti - h) / I, thetaMin });
+    hingeSubstep(s, h, { K, damp, cosPhi: cosPhi(s.theta), extAcc: tauExt(s.theta, ti - h) / I,
+      thetaMin: thetaMinAt ? thetaMinAt(ti) : thetaMin });
     if (s.theta >= thetaEnd) { s.theta = thetaEnd; t.push(ti); theta.push(s.theta); omega.push(s.omega); tImpact = ti; break; }
     t.push(ti); theta.push(s.theta); omega.push(s.omega);
   }
