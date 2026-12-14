@@ -6,7 +6,9 @@ import { viteSingleFile } from 'vite-plugin-singlefile';
 const PAGES = { didatico: 'index.html', realista: 'realista.html' };
 
 export default defineConfig(({ command, mode }) => {
-  if (command === 'serve') return {};                 // dev: as duas páginas servidas normalmente
+  // dev: as duas páginas servidas normalmente. Testes em threads: com processos (forks)
+  // o vitest no Windows avisa "Timeout terminating forks worker" ao encerrar.
+  if (command === 'serve') return { test: { pool: 'threads' } };
   const page = PAGES[mode];
   if (!page) throw new Error(`Use --mode ${Object.keys(PAGES).join(' | ')} (recebido: ${mode})`);
   return {
