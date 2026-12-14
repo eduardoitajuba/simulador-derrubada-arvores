@@ -70,10 +70,12 @@ controls.update();
 /* Iluminação */
 scene.add(new THREE.HemisphereLight(0xcfe3ff, 0x1a1f28, 0.75));
 const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-sun.position.set(-10, 22, 12);
+// Árvores mais altas que 12 m: a área com sombra cresce junto (padrão ±18 m em volta da base)
+const SS = Math.max(1, H_SCALE), SH = 18 * SS;
+sun.position.set(-10, 22, 12).multiplyScalar(SS);
 sun.castShadow = true;
-sun.shadow.mapSize.set(IS_MOBILE ? 1024 : 2048, IS_MOBILE ? 1024 : 2048);
-Object.assign(sun.shadow.camera, { left: -18, right: 18, top: 18, bottom: -18, near: 1, far: 60 });
+sun.shadow.mapSize.setScalar((IS_MOBILE ? 1024 : 2048) * (SS > 1.5 && !IS_MOBILE ? 2 : 1));
+Object.assign(sun.shadow.camera, { left: -SH, right: SH, top: SH, bottom: -SH, near: 1, far: 60 * SS });
 scene.add(sun);
 
 /* =========================================================================
